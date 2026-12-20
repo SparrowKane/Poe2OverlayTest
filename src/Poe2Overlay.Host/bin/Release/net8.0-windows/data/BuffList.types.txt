@@ -14,3 +14,5 @@ ignited	2
 visual_burnt_death	18
 was_just_heavy_stunned	18
 flask_effect_mana	4
+talking_to_npc_protection	18
+minion_resummon_timer	1

@@ -14,3 +14,5 @@ ignited
 visual_burnt_death
 was_just_heavy_stunned
 flask_effect_mana
+talking_to_npc_protection
+minion_resummon_timer
