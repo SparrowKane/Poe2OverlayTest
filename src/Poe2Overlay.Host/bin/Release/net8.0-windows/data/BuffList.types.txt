@@ -2,3 +2,10 @@ flask_effect_life	4
 minimum_sprint_period	18
 post_dodge_roll_sprint	18
 sprint_heavy_stunnable	18
+skill_cost_over_time	18
+molten_forge_active	18
+forged_in_flame	1
+number_of_times_stunned_in_past_duration_from_ot	18
+flammability_ignite_chance_buildup	2
+grace_period	18
+minion_reserve_buff	18
