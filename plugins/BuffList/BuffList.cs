@@ -11,6 +11,7 @@ public sealed class BuffListSettings
     public string Help { get; set; } =
         "Names are the game's internal effect ids. 'hide' takes exact names or * wildcards (case-insensitive), " +
         "for example \"*sprint*\". 'friendlyNames' maps an internal name to the text to show instead. " +
+        "'showTimerBars' draws a thin bar under each timed effect. " +
         "Every name the game has shown you is listed in BuffList.seen.txt. Changes apply within a couple of seconds.";
 
     public List<string> Hide { get; set; } = new()
@@ -23,6 +24,7 @@ public sealed class BuffListSettings
     public Dictionary<string, string> FriendlyNames { get; set; } = new();
     public bool ShowFlasks { get; set; } = true;
     public bool ShowTimers { get; set; } = true;
+    public bool ShowTimerBars { get; set; } = true;
     public int MaxLines { get; set; } = 15;
     public float X { get; set; } = 260f;
     public float Y { get; set; } = 20f;
@@ -34,8 +36,41 @@ public sealed class BuffListSettings
 /// </summary>
 public sealed class BuffListPlugin : IPlugin
 {
-    private sealed record Config(BuffListSettings Values, IReadOnlyList<Regex> HidePatterns, IReadOnlyDictionary<string, string> Names);
+    // HiddenByName caches the hide-pattern result per effect name. It is only touched from Tick(), never from Render().
+    private sealed record Config(
+        BuffListSettings Values,
+        IReadOnlyList<Regex> HidePatterns,
+        IReadOnlyDictionary<string, string> Names)
+    {
+        public Dictionary<string, bool> HiddenByName { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
     private sealed record Snapshot(IReadOnlyList<BuffInfo> Visible, int Hidden, long TakenAt);
+
+    // ---- tuning constants -----------------------------------------------------------------------------------
+
+    private const int ReadIntervalMs = 250;          // how often game data is read
+    private const int ReloadCheckIntervalMs = 2000;  // how often the settings file timestamp is checked
+    private const int MaxLinesLimit = 50;
+
+    private const float TitleHeight = 22f;
+    private const float RowHeight = 20f;             // line spacing without timer bars
+    private const float RowHeightWithBar = 22f;      // line spacing with timer bars
+    private const float BarOffsetY = 17f;            // bar top, relative to the line's text
+    private const float BarHeight = 3f;
+    private const float BarWidth = 160f;             // the canvas cannot measure text, so bars have a fixed width
+
+    private const float PermanentThresholdSeconds = 100000f; // anything longer is shown without a timer
+
+    // All colors must be fully opaque (alpha FF): the overlay window uses a transparency key, and translucent
+    // colors would blend with it and leave fringes.
+    private const uint ColorTitle = 0xFFFFFFFF;
+    private const uint ColorBuff = 0xFFE0E0E0;
+    private const uint ColorFlask = 0xFF80FF80;
+    private const uint ColorMore = 0xFF909090;
+    private const uint ColorBarBack = 0xFF303030;
+    private const uint ColorBarBuff = 0xFFA0A0A0;
+    private const uint ColorBarFlask = 0xFF50C050;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -56,6 +91,7 @@ public sealed class BuffListPlugin : IPlugin
     private volatile Snapshot? _snapshot;
     private long _nextReadAt;
     private long _nextReloadCheck;
+    private bool _ioErrorLogged; // log a locked/unreadable settings file once, then retry quietly
 
     public string Name => "Buff list";
     public void Shutdown() { }
@@ -87,12 +123,24 @@ public sealed class BuffListPlugin : IPlugin
             if (!File.Exists(_settingsPath))
                 File.WriteAllText(_settingsPath, JsonSerializer.Serialize(new BuffListSettings(), JsonOptions));
 
-            // Remember the timestamp first so a half-edited file is only reported once per save.
+            // Remember the timestamp first so a half-edited (invalid) file is only reported once per save.
             _lastWrite = File.GetLastWriteTimeUtc(_settingsPath);
             var loaded = JsonSerializer.Deserialize<BuffListSettings>(File.ReadAllText(_settingsPath), JsonOptions)
                          ?? new BuffListSettings();
             _config = BuildConfig(loaded);
+            _ioErrorLogged = false;
             _ctx?.Log($"[buffs] settings loaded from {_settingsPath}");
+        }
+        catch (IOException ex)
+        {
+            // The file was probably still locked by the editor that is saving it. Forget the timestamp so the
+            // next check tries again instead of waiting for another save.
+            _lastWrite = DateTime.MinValue;
+            if (!_ioErrorLogged)
+            {
+                _ioErrorLogged = true;
+                _ctx?.Log($"[buffs] could not read {_settingsPath} ({ex.Message}); will retry, keeping the previous settings.");
+            }
         }
         catch (Exception ex)
         {
@@ -111,6 +159,11 @@ public sealed class BuffListPlugin : IPlugin
 
     private static Config BuildConfig(BuffListSettings settings)
     {
+        // Normalise values that would otherwise break drawing.
+        settings.MaxLines = Math.Clamp(settings.MaxLines, 1, MaxLinesLimit);
+        if (!float.IsFinite(settings.X) || settings.X < 0f) settings.X = 0f;
+        if (!float.IsFinite(settings.Y) || settings.Y < 0f) settings.Y = 0f;
+
         var patterns = new List<Regex>();
         foreach (var pattern in settings.Hide ?? new List<string>())
         {
@@ -131,18 +184,29 @@ public sealed class BuffListPlugin : IPlugin
         return new Config(settings, patterns, names);
     }
 
-    private static bool IsHidden(Config config, BuffInfo buff) =>
-        (!config.Values.ShowFlasks && buff.IsFlask) || config.HidePatterns.Any(r => r.IsMatch(buff.Name));
+    /// <summary>Call from Tick() only: it fills the per-config cache.</summary>
+    private static bool IsHidden(Config config, BuffInfo buff)
+    {
+        if (!config.Values.ShowFlasks && buff.IsFlask) return true;
 
-    /// <summary>Appends any effect name not seen before to BuffList.seen.txt so you can copy it into 'hide'.</summary>
+        if (!config.HiddenByName.TryGetValue(buff.Name, out var hidden))
+        {
+            hidden = config.HidePatterns.Any(r => r.IsMatch(buff.Name));
+            config.HiddenByName[buff.Name] = hidden;
+        }
+        return hidden;
+    }
+
+    /// <summary>Appends any effect name not seen before to BuffList.seen.txt (one write per batch).</summary>
     private void RecordNewNames(IEnumerable<BuffInfo> buffs)
     {
+        List<string>? fresh = null;
         foreach (var buff in buffs)
-        {
-            if (!_seen.Add(buff.Name)) continue;
-            try { File.AppendAllText(_seenPath, buff.Name + Environment.NewLine); }
-            catch { /* ignore: not essential */ }
-        }
+            if (_seen.Add(buff.Name)) (fresh ??= new List<string>()).Add(buff.Name);
+
+        if (fresh is null) return;
+        try { File.AppendAllLines(_seenPath, fresh); }
+        catch { /* ignore: not essential */ }
     }
 
     // ---- tick (reads game data) ----------------------------------------------------------------------------
@@ -152,16 +216,17 @@ public sealed class BuffListPlugin : IPlugin
         if (_ctx is null) return;
         var now = Environment.TickCount64;
         if (now < _nextReadAt) return;
-        _nextReadAt = now + 250;
+        _nextReadAt = now + ReadIntervalMs;
 
         if (now >= _nextReloadCheck)
         {
-            _nextReloadCheck = now + 2000;
+            _nextReloadCheck = now + ReloadCheckIntervalMs;
             ReloadIfChanged();
         }
 
         try
         {
+            // ReadPlayerBuffs already merges same-named effects and returns them in a stable order.
             var buffs = _ctx.Game.ReadPlayerBuffs();
             if (buffs is null) { _snapshot = null; return; }
 
@@ -191,30 +256,54 @@ public sealed class BuffListPlugin : IPlugin
         var title = snap.Hidden > 0
             ? $"Buffs ({snap.Visible.Count} shown, {snap.Hidden} hidden)"
             : $"Buffs ({snap.Visible.Count})";
-        canvas.Text(x, y, title, 0xFFFFFFFF);
-        y += 22;
+        canvas.Text(x, y, title, ColorTitle);
+        y += TitleHeight;
 
         // The game value is read a few times a second; count down smoothly in between.
         var elapsed = (Environment.TickCount64 - snap.TakenAt) / 1000f;
-        var maxLines = Math.Clamp(settings.MaxLines, 1, 50);
+        var maxLines = settings.MaxLines; // already clamped in BuildConfig
+        var rowHeight = settings.ShowTimerBars ? RowHeightWithBar : RowHeight;
 
         foreach (var buff in snap.Visible.Take(maxLines))
         {
-            var color = buff.IsFlask ? 0xFF80FF80u : 0xFFE0E0E0u;
-            canvas.Text(x, y, Describe(config, buff, elapsed), color);
-            y += 20;
+            canvas.Text(x, y, Describe(config, buff, elapsed), buff.IsFlask ? ColorFlask : ColorBuff);
+
+            if (settings.ShowTimerBars && TryGetBarFraction(buff, elapsed, out var fraction))
+                DrawBar(canvas, x, y + BarOffsetY, fraction, buff.IsFlask ? ColorBarFlask : ColorBarBuff);
+
+            y += rowHeight;
         }
 
         if (snap.Visible.Count > maxLines)
-            canvas.Text(x, y, $"... and {snap.Visible.Count - maxLines} more", 0xFF909090);
+            canvas.Text(x, y, $"... and {snap.Visible.Count - maxLines} more", ColorMore);
+    }
+
+    private static bool IsPermanent(float seconds) =>
+        float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds > PermanentThresholdSeconds;
+
+    /// <summary>Fraction of the effect's duration that is left, or false when there is no meaningful duration.</summary>
+    private static bool TryGetBarFraction(BuffInfo buff, float elapsed, out float fraction)
+    {
+        fraction = 0f;
+        if (IsPermanent(buff.TimeLeft) || IsPermanent(buff.TotalTime) || buff.TotalTime <= 0f) return false;
+        fraction = Math.Clamp((buff.TimeLeft - elapsed) / buff.TotalTime, 0f, 1f);
+        return true;
+    }
+
+    private static void DrawBar(IOverlayCanvas canvas, float x, float y, float fraction, uint color)
+    {
+        canvas.Rect(x, y, BarWidth, BarHeight, ColorBarBack, filled: true);
+        if (fraction > 0f)
+            canvas.Rect(x, y, BarWidth * fraction, BarHeight, color, filled: true);
     }
 
     private static string Describe(Config config, BuffInfo buff, float elapsed)
     {
         var label = config.Names.TryGetValue(buff.Name, out var friendly) ? friendly : buff.Name;
 
-        var permanent = float.IsNaN(buff.TimeLeft) || float.IsInfinity(buff.TimeLeft) || buff.TimeLeft > 100000f;
-        var time = permanent || !config.Values.ShowTimers ? "" : $"  {Math.Max(0f, buff.TimeLeft - elapsed):0.0}s";
+        var time = IsPermanent(buff.TimeLeft) || !config.Values.ShowTimers
+            ? ""
+            : $"  {Math.Max(0f, buff.TimeLeft - elapsed):0.0}s";
         var stacks = buff.Stacks > 1 ? $"  x{buff.Stacks}" : "";
         return $"{label}{time}{stacks}";
     }
