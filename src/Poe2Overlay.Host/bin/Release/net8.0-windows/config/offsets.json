@@ -59,7 +59,10 @@
     "Vital": { "Total": "0x2C", "Current": "0x30" },
     "Player": { "Name": "0x1B0", "Level": "0x20C" },
     "Buffs": { "StatusEffects": "0x160" },
-    "StatusEffect": { "Definition": "0x08", "TotalTime": "0x18", "TimeLeft": "0x1C", "Charges": "0x40" },
+    "StatusEffect": {
+      "Definition": "0x08", "TotalTime": "0x18", "TimeLeft": "0x1C",
+      "SourceEntityId": "0x28", "RawStage": "0x2C", "Charges": "0x40", "FlaskSlot": "0x42"
+    },
     "BuffDefinition": { "Name": "0x00", "BuffType": "0x67" },
 
     "Legacy_LifeObject": {

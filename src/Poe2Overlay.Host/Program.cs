@@ -135,7 +135,7 @@ void BuffsCommand()
     if (buffs is null) { Console.WriteLine($"Buffs unavailable: {reader.Status}"); return; }
     Console.WriteLine($"{buffs.Count} active effects:");
     foreach (var b in buffs)
-        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}   type {b.BuffType}{(b.IsFlask ? "   flask" : "")}");
+        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}   type {b.BuffType}   stage {b.RawStage}   source {b.Source}{(b.IsFlask ? $"   flask slot {b.FlaskSlot}" : "")}");
 }
 
 // Compares the running game's main module size with offsets.json. Only warns: nothing is blocked.

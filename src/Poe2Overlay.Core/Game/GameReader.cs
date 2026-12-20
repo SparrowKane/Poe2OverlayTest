@@ -17,11 +17,19 @@ public sealed record StateInfo(GameStateKind Current, bool InGameActive, nint In
 
 public sealed record AreaSummary(nint AreaInstance, int Level, uint Hash);
 
+/// <summary>Who applied an effect, judged by comparing its source entity id with the local player's id.</summary>
+public enum BuffSource { Unknown, Self, Other, Mixed }
+
 /// <summary>
 /// One active buff or debuff. Name is the game's internal id, not the text shown in game.
-/// BuffType is the raw type byte from the buff definition (4 = flask; the other values are not mapped yet).
+/// BuffType is the raw type byte from the buff definition (4 = flask; 1, 2 and 18 are seen but not fully mapped yet).
+/// RawStage is the effect's raw stage value (meaning depends on the effect). FlaskSlot is 0-4 for a flask effect
+/// applied by the player, otherwise -1. Source says whether the player or something else applied it
+/// (Mixed when same-named effects from different sources were merged).
 /// </summary>
-public sealed record BuffInfo(string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask, byte BuffType = 0);
+public sealed record BuffInfo(
+    string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask, byte BuffType = 0,
+    uint RawStage = 0, short FlaskSlot = -1, BuffSource Source = BuffSource.Unknown);
 
 /// <summary>
 /// Walks the game's own pointer chain, read-only:
@@ -45,7 +53,7 @@ public sealed class GameReader
     private readonly int _hdrEntity;
     private readonly int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
     private readonly int _playerName, _playerLevel;
-    private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _defName, _defType;
+    private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _effSource, _effStage, _effFlaskSlot, _defName, _defType;
     private const byte FlaskBuffType = 4;
     private const int MaxComponents = 1024; // more than this in an entity's component list means a stale offset
     private const int MaxEffects = 256;     // same for the Buffs component's effect list
@@ -109,6 +117,9 @@ public sealed class GameReader
         _effTotal = off.Offset("StatusEffect", "TotalTime");
         _effLeft = off.Offset("StatusEffect", "TimeLeft");
         _effCharges = off.Offset("StatusEffect", "Charges");
+        _effSource = off.Offset("StatusEffect", "SourceEntityId");
+        _effStage = off.Offset("StatusEffect", "RawStage");
+        _effFlaskSlot = off.Offset("StatusEffect", "FlaskSlot");
         _defName = off.Offset("BuffDefinition", "Name");
         _defType = off.Offset("BuffDefinition", "BuffType");
     }
@@ -397,6 +408,7 @@ public sealed class GameReader
 
         var byName = new Dictionary<string, BuffInfo>();
         var unnamed = 0;
+        var playerId = entity.Id;
         foreach (var effect in effects)
         {
             if (effect == 0) continue;
@@ -411,19 +423,37 @@ public sealed class GameReader
             var charges = _mem.Read<short>(effect + _effCharges);
             var stacks = charges > 0 ? charges : 1;
 
+            var sourceId = _mem.Read<uint>(effect + _effSource);
+            var rawStage = _mem.Read<uint>(effect + _effStage);
+            var source = sourceId == 0 ? BuffSource.Unknown
+                       : sourceId == playerId ? BuffSource.Self
+                       : BuffSource.Other;
+
+            // The flask slot only means something for a flask effect that the player applied.
+            var isFlask = type == FlaskBuffType;
+            short flaskSlot = -1;
+            if (isFlask && source == BuffSource.Self)
+            {
+                var slot = _mem.Read<short>(effect + _effFlaskSlot);
+                if (slot is >= 0 and < 5) flaskSlot = slot;
+            }
+
             if (byName.TryGetValue(name, out var existing))
             {
-                // Keep the longest time left, together with the total time of that same effect.
+                // Keep the longest time left, together with the total time and stage of that same effect.
                 var longer = left > existing.TimeLeft;
                 byName[name] = existing with
                 {
                     Stacks = existing.Stacks + stacks,
                     TimeLeft = longer ? left : existing.TimeLeft,
                     TotalTime = longer ? total : existing.TotalTime,
+                    RawStage = longer ? rawStage : existing.RawStage,
+                    FlaskSlot = existing.FlaskSlot >= 0 ? existing.FlaskSlot : flaskSlot,
+                    Source = existing.Source == source ? source : BuffSource.Mixed,
                 };
             }
             else
-                byName[name] = new BuffInfo(name, left, total, stacks, type == FlaskBuffType, type);
+                byName[name] = new BuffInfo(name, left, total, stacks, isFlask, type, rawStage, flaskSlot, source);
         }
 
         // Effects were read but none had a readable name: the definition/name offsets are probably stale.

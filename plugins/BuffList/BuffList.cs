@@ -62,9 +62,11 @@ public sealed class BuffListPlugin : IPlugin
 
     private const float PermanentThresholdSeconds = 100000f; // anything longer is shown without a timer
 
-    // TEMPORARY: effect type logging. Writes each distinct "name<TAB>type" pair to data\BuffList.types.txt so the
-    // buff type byte can be mapped from normal play. To remove it: delete this constant, the two fields below,
-    // the section "TEMPORARY: effect type logging", and the two lines marked TEMPORARY.
+    // TEMPORARY: effect type logging. Writes each distinct "name<TAB>type" pair to data\BuffList.types.txt (the simple
+    // name -> type map) and a richer line per distinct combination of name, type, duration kind, source, flask slot
+    // and stack kind to data\BuffList.details.txt, so the buff type byte can be mapped from normal play.
+    // To remove it: delete this constant, the fields marked TEMPORARY, the section "TEMPORARY: effect type logging",
+    // and the two lines marked TEMPORARY.
     private static readonly bool LogEffectTypes = true; // static readonly (not const) so flipping it gives no unreachable-code warning
 
     // All colors must be fully opaque (alpha FF): the overlay window uses a transparency key, and translucent
@@ -90,7 +92,9 @@ public sealed class BuffListPlugin : IPlugin
     private string _settingsPath = "";
     private string _seenPath = "";
     private string _typesPath = "";                                         // TEMPORARY: effect type logging
+    private string _detailsPath = "";                                       // TEMPORARY: effect type logging
     private readonly HashSet<string> _seenTypes = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
+    private readonly HashSet<string> _seenDetails = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
     private DateTime _lastWrite = DateTime.MinValue;
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
 
@@ -109,6 +113,7 @@ public sealed class BuffListPlugin : IPlugin
         _settingsPath = Path.Combine(context.DataDirectory, "BuffList.json");
         _seenPath = Path.Combine(context.DataDirectory, "BuffList.seen.txt");
         _typesPath = Path.Combine(context.DataDirectory, "BuffList.types.txt"); // TEMPORARY: effect type logging
+        _detailsPath = Path.Combine(context.DataDirectory, "BuffList.details.txt"); // TEMPORARY: effect type logging
 
         try
         {
@@ -220,6 +225,9 @@ public sealed class BuffListPlugin : IPlugin
 
     // ---- TEMPORARY: effect type logging --------------------------------------------------------------------
 
+    private const string DetailsHeader =
+        "# name\ttype\tduration\tsource\tflaskSlot\tstacks\tsampleTotalSeconds\tsampleStacks\tsampleRawStage";
+
     private void LoadSeenTypes()
     {
         if (!LogEffectTypes) return;
@@ -228,24 +236,53 @@ public sealed class BuffListPlugin : IPlugin
             if (File.Exists(_typesPath))
                 foreach (var line in File.ReadLines(_typesPath))
                     if (line.Trim().Length > 0) _seenTypes.Add(line.Trim());
+
+            // A details line is identified by its first six columns; the sample columns do not count.
+            if (File.Exists(_detailsPath))
+                foreach (var line in File.ReadLines(_detailsPath))
+                {
+                    if (line.Length == 0 || line[0] == '#') continue;
+                    var cols = line.Split('\t');
+                    if (cols.Length >= 6) _seenDetails.Add(string.Join('\t', cols.Take(6)));
+                }
         }
         catch { /* only a convenience */ }
     }
 
-    /// <summary>Appends every effect name/type pair not seen before, including effects hidden in the overlay.</summary>
+    /// <summary>
+    /// Appends every effect name/type pair not seen before to BuffList.types.txt, and every new combination of
+    /// name, type, duration kind, source, flask slot and stack kind to BuffList.details.txt. Includes effects
+    /// hidden in the overlay.
+    /// </summary>
     private void RecordTypes(IEnumerable<BuffInfo> buffs)
     {
         if (!LogEffectTypes) return;
 
-        List<string>? fresh = null;
+        List<string>? freshTypes = null;
+        List<string>? freshDetails = null;
         foreach (var buff in buffs)
         {
-            var line = $"{buff.Name}\t{buff.BuffType}";
-            if (_seenTypes.Add(line)) (fresh ??= new List<string>()).Add(line);
+            var typeLine = $"{buff.Name}\t{buff.BuffType}";
+            if (_seenTypes.Add(typeLine)) (freshTypes ??= new List<string>()).Add(typeLine);
+
+            var duration = IsPermanent(buff.TotalTime) || buff.TotalTime <= 0f ? "permanent" : "timed";
+            var stacks = buff.Stacks > 1 ? "multi" : "single";
+            var key = string.Join('\t', buff.Name, buff.BuffType, duration, buff.Source, buff.FlaskSlot, stacks);
+            if (!_seenDetails.Add(key)) continue;
+
+            var total = duration == "timed" ? buff.TotalTime.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "-";
+            (freshDetails ??= new List<string>()).Add($"{key}\t{total}\t{buff.Stacks}\t{buff.RawStage}");
         }
 
-        if (fresh is null) return;
-        try { File.AppendAllLines(_typesPath, fresh); }
+        try
+        {
+            if (freshTypes is not null) File.AppendAllLines(_typesPath, freshTypes);
+            if (freshDetails is not null)
+            {
+                if (!File.Exists(_detailsPath)) File.AppendAllLines(_detailsPath, new[] { DetailsHeader });
+                File.AppendAllLines(_detailsPath, freshDetails);
+            }
+        }
         catch { /* ignore: not essential */ }
     }
 
