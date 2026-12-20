@@ -17,6 +17,9 @@ public sealed record StateInfo(GameStateKind Current, bool InGameActive, nint In
 
 public sealed record AreaSummary(nint AreaInstance, int Level, uint Hash);
 
+/// <summary>One active buff or debuff. Name is the game's internal id, not the text shown in game.</summary>
+public sealed record BuffInfo(string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask);
+
 /// <summary>
 /// Walks the game's own pointer chain, read-only:
 ///   "GameStates" static -> game-state object -> InGameState -> area instance -> local player entity -> components.
@@ -39,6 +42,9 @@ public sealed class GameReader
     private readonly int _hdrEntity;
     private readonly int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
     private readonly int _playerName, _playerLevel;
+    private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _defName, _defType;
+    private const byte FlaskBuffType = 4;
+    private readonly Dictionary<nint, (string Name, byte Type)> _buffDefCache = new();
 
     private readonly object _lock = new();
     private readonly Dictionary<nint, Dictionary<string, int>> _componentIndexCache = new();
@@ -91,6 +97,14 @@ public sealed class GameReader
         _vitalCurrent = off.Offset("Vital", "Current");
         _playerName = off.Offset("Player", "Name");
         _playerLevel = off.Offset("Player", "Level");
+
+        _buffsList = off.Offset("Buffs", "StatusEffects");
+        _effDef = off.Offset("StatusEffect", "Definition");
+        _effTotal = off.Offset("StatusEffect", "TotalTime");
+        _effLeft = off.Offset("StatusEffect", "TimeLeft");
+        _effCharges = off.Offset("StatusEffect", "Charges");
+        _defName = off.Offset("BuffDefinition", "Name");
+        _defType = off.Offset("BuffDefinition", "BuffType");
     }
 
     /// <summary>Human-readable reason for the most recent failure (or "ok").</summary>
@@ -144,7 +158,7 @@ public sealed class GameReader
         var counter = AreaChangeCount;
         if (counter == _lastAreaChange) return;
         _lastAreaChange = counter;
-        lock (_lock) _componentIndexCache.Clear();
+        lock (_lock) { _componentIndexCache.Clear(); _buffDefCache.Clear(); }
     }
 
     // ---- state -> area -> player -----------------------------------------------------------------------------
@@ -337,6 +351,66 @@ public sealed class GameReader
 
         Status = "ok";
         return new EntityInfo(address, healthCur, healthMax, manaCur, manaMax, true, esCur, esMax, name, level);
+    }
+
+    // ---- buffs -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Reads the local player's active buffs and debuffs from the Buffs component. Same-named effects are merged
+    /// (stacks added, longest time left kept). Returns null while the player is unavailable.
+    /// </summary>
+    public List<BuffInfo>? ReadPlayerBuffs()
+    {
+        if (!EnsureResolved()) return null;
+        DropCachesOnAreaChange();
+
+        var address = ReadLocalPlayer();
+        if (address == 0) return null;
+
+        var entity = ReadEntity(address);
+        if (entity is null || !entity.IsValid) return null;
+        if (!entity.TryGetComponent("Buffs", out var buffs)) return new List<BuffInfo>();
+
+        var effects = _mem.ReadStdVector<nint>(buffs + _buffsList);
+        if (effects.Length > 256) return null; // implausible: Buffs offsets probably stale
+
+        var byName = new Dictionary<string, BuffInfo>();
+        foreach (var effect in effects)
+        {
+            if (effect == 0) continue;
+            var definition = _mem.ReadPointer(effect + _effDef);
+            if (definition == 0) continue;
+
+            var (name, type) = GetBuffDefinition(definition);
+            if (name.Length == 0) continue;
+
+            var total = _mem.Read<float>(effect + _effTotal);
+            var left = _mem.Read<float>(effect + _effLeft);
+            var charges = _mem.Read<short>(effect + _effCharges);
+            var stacks = charges > 0 ? charges : 1;
+
+            if (byName.TryGetValue(name, out var existing))
+                byName[name] = existing with { Stacks = existing.Stacks + stacks, TimeLeft = Math.Max(existing.TimeLeft, left) };
+            else
+                byName[name] = new BuffInfo(name, left, total, stacks, type == FlaskBuffType);
+        }
+
+        return byName.Values.OrderByDescending(b => b.IsFlask).ThenBy(b => b.Name).ToList();
+    }
+
+    private (string Name, byte Type) GetBuffDefinition(nint definition)
+    {
+        lock (_lock)
+        {
+            if (_buffDefCache.TryGetValue(definition, out var cached)) return cached;
+            if (_buffDefCache.Count > 1024) _buffDefCache.Clear();
+
+            var name = _mem.ReadUtf16(_mem.ReadPointer(definition + _defName), 64);
+            if (name.Any(char.IsControl)) name = string.Empty; // garbage: not a real name
+            var type = _mem.Read<byte>(definition + _defType);
+            if (name.Length > 0) _buffDefCache[definition] = (name, type);
+            return (name, type);
+        }
     }
 
     private (int Current, int Total) ReadVital(nint vital) =>

@@ -72,6 +72,7 @@ void RunCommands()
                 case "base": Console.WriteLine($"Base 0x{game!.BaseAddress:X}, size 0x{game.ModuleSize:X}"); break;
                 case "state": StateCommand(); break;
                 case "player": PlayerCommand(); break;
+                case "buffs": BuffsCommand(); break;
                 case "entities": EntitiesCommand(parts); break;
                 case "heapscan": HeapScanCommand(); break;
                 case "unique": UniqueCommand(parts); break;
@@ -84,7 +85,7 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base");
+    "Commands:  state | player | buffs | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base");
 
 string Rva(nint address)
 {
@@ -122,6 +123,17 @@ void PlayerCommand()
         ? $"Vitals unavailable: {reader.Status}"
         : $"{info.Name} lvl {info.Level}   life {info.LifeCurrent}/{info.LifeMax}   mana {info.ManaCurrent}/{info.ManaMax}   es {info.EsCurrent}/{info.EsMax}");
 }
+
+void BuffsCommand()
+{
+    var buffs = reader.ReadPlayerBuffs();
+    if (buffs is null) { Console.WriteLine($"Buffs unavailable: {reader.Status}"); return; }
+    Console.WriteLine($"{buffs.Count} active effects:");
+    foreach (var b in buffs)
+        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}{(b.IsFlask ? "   flask" : "")}");
+}
+
+string Seconds(float s) => float.IsNaN(s) || float.IsInfinity(s) || s > 100000f ? "--" : $"{s:0.0}s";
 
 void EntitiesCommand(string[] p)
 {
