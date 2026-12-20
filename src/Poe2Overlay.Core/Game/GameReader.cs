@@ -26,10 +26,13 @@ public enum BuffSource { Unknown, Self, Other, Mixed }
 /// RawStage is the effect's raw stage value (meaning depends on the effect). FlaskSlot is 0-4 for a flask effect
 /// applied by the player, otherwise -1. Source says whether the player or something else applied it
 /// (Mixed when same-named effects from different sources were merged).
+/// Entries is how many separate status effects with this name were merged into this one: Stacks is the sum of their
+/// charge counts, so Entries = 1 with Stacks = 3 is one effect holding a count of 3, while Entries = 3 with
+/// Stacks = 3 is three separate effects.
 /// </summary>
 public sealed record BuffInfo(
     string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask, byte BuffType = 0,
-    uint RawStage = 0, short FlaskSlot = -1, BuffSource Source = BuffSource.Unknown);
+    uint RawStage = 0, short FlaskSlot = -1, BuffSource Source = BuffSource.Unknown, int Entries = 1);
 
 /// <summary>
 /// Walks the game's own pointer chain, read-only:
@@ -450,6 +453,7 @@ public sealed class GameReader
                     RawStage = longer ? rawStage : existing.RawStage,
                     FlaskSlot = existing.FlaskSlot >= 0 ? existing.FlaskSlot : flaskSlot,
                     Source = existing.Source == source ? source : BuffSource.Mixed,
+                    Entries = existing.Entries + 1,
                 };
             }
             else

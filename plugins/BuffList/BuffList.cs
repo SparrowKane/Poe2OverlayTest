@@ -63,8 +63,8 @@ public sealed class BuffListPlugin : IPlugin
     private const float PermanentThresholdSeconds = 100000f; // anything longer is shown without a timer
 
     // TEMPORARY: effect type logging. Writes each distinct "name<TAB>type" pair to data\BuffList.types.txt (the simple
-    // name -> type map) and a richer line per distinct combination of name, type, duration kind, source, flask slot
-    // and stack kind to data\BuffList.details.txt, so the buff type byte can be mapped from normal play.
+    // name -> type map) and a richer line per distinct combination of name, type, duration kind, source, flask slot,
+    // stack kind and entry kind to data\BuffList.details.txt, so the buff type byte can be mapped from normal play.
     // To remove it: delete this constant, the fields marked TEMPORARY, the section "TEMPORARY: effect type logging",
     // and the two lines marked TEMPORARY.
     private static readonly bool LogEffectTypes = true; // static readonly (not const) so flipping it gives no unreachable-code warning
@@ -225,7 +225,11 @@ public sealed class BuffListPlugin : IPlugin
 
     // ---- TEMPORARY: effect type logging --------------------------------------------------------------------
 
+    // Columns 0-6 identify a line; the sample columns hold the first values seen for that combination.
+    // "entries" is single when one status effect carried the name, multi when several were merged (see BuffInfo.Entries).
     private const string DetailsHeader =
+        "# name\ttype\tduration\tsource\tflaskSlot\tstacks\tentries\tsampleTotalSeconds\tsampleStacks\tsampleEntries\tsampleRawStage";
+    private const string OldDetailsHeader =
         "# name\ttype\tduration\tsource\tflaskSlot\tstacks\tsampleTotalSeconds\tsampleStacks\tsampleRawStage";
 
     private void LoadSeenTypes()
@@ -237,21 +241,55 @@ public sealed class BuffListPlugin : IPlugin
                 foreach (var line in File.ReadLines(_typesPath))
                     if (line.Trim().Length > 0) _seenTypes.Add(line.Trim());
 
-            // A details line is identified by its first six columns; the sample columns do not count.
             if (File.Exists(_detailsPath))
-                foreach (var line in File.ReadLines(_detailsPath))
+            {
+                var lines = MigrateDetails(File.ReadAllLines(_detailsPath), out var migrated);
+                if (migrated) File.WriteAllLines(_detailsPath, lines);
+
+                foreach (var line in lines)
                 {
                     if (line.Length == 0 || line[0] == '#') continue;
                     var cols = line.Split('\t');
-                    if (cols.Length >= 6) _seenDetails.Add(string.Join('\t', cols.Take(6)));
+                    if (cols.Length >= 7) _seenDetails.Add(string.Join('\t', cols.Take(7)));
                 }
+            }
         }
         catch { /* only a convenience */ }
     }
 
     /// <summary>
+    /// Brings a details file written before the entries columns existed up to the current layout. A line whose
+    /// stack kind was single must have come from exactly one entry (its charge count was 1), so it becomes
+    /// entries = single. A multi line could have been one entry or several, so it is marked unknown, which makes the
+    /// effect log again the next time it is seen.
+    /// </summary>
+    private static string[] MigrateDetails(string[] lines, out bool migrated)
+    {
+        migrated = false;
+        var result = new string[lines.Length];
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line == OldDetailsHeader) { result[i] = DetailsHeader; migrated = true; continue; }
+
+            var cols = line.Split('\t');
+            if (line.Length > 0 && line[0] != '#' && cols.Length == 9)
+            {
+                var single = cols[5] == "single";
+                var list = cols.ToList();
+                list.Insert(6, single ? "single" : "unknown");  // entries
+                list.Insert(9, single ? "1" : "?");              // sampleEntries
+                line = string.Join('\t', list);
+                migrated = true;
+            }
+            result[i] = line;
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Appends every effect name/type pair not seen before to BuffList.types.txt, and every new combination of
-    /// name, type, duration kind, source, flask slot and stack kind to BuffList.details.txt. Includes effects
+    /// name, type, duration kind, source, flask slot, stack kind and entry kind to BuffList.details.txt. Includes effects
     /// hidden in the overlay.
     /// </summary>
     private void RecordTypes(IEnumerable<BuffInfo> buffs)
@@ -267,11 +305,12 @@ public sealed class BuffListPlugin : IPlugin
 
             var duration = IsPermanent(buff.TotalTime) || buff.TotalTime <= 0f ? "permanent" : "timed";
             var stacks = buff.Stacks > 1 ? "multi" : "single";
-            var key = string.Join('\t', buff.Name, buff.BuffType, duration, buff.Source, buff.FlaskSlot, stacks);
+            var entries = buff.Entries > 1 ? "multi" : "single";
+            var key = string.Join('\t', buff.Name, buff.BuffType, duration, buff.Source, buff.FlaskSlot, stacks, entries);
             if (!_seenDetails.Add(key)) continue;
 
             var total = duration == "timed" ? buff.TotalTime.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "-";
-            (freshDetails ??= new List<string>()).Add($"{key}\t{total}\t{buff.Stacks}\t{buff.RawStage}");
+            (freshDetails ??= new List<string>()).Add($"{key}\t{total}\t{buff.Stacks}\t{buff.Entries}\t{buff.RawStage}");
         }
 
         try
