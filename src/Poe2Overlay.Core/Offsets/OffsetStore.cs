@@ -14,6 +14,9 @@ public sealed class SignatureEntry
 public sealed class OffsetFile
 {
     [JsonPropertyName("gameVersion")] public string GameVersion { get; set; } = "unknown";
+    // Size of the game's main module when these offsets were verified (number or hex string such as "0x2F4A000").
+    // Only used to warn that the game has probably been patched; it never blocks anything.
+    [JsonPropertyName("moduleSize")] public JsonElement? ModuleSize { get; set; }
     [JsonPropertyName("processName")] public string ProcessName { get; set; } = "PathOfExile";
     // Executable names (without .exe) to try, in order. Falls back to processName when absent.
     [JsonPropertyName("processNames")] public List<string>? ProcessNames { get; set; }
@@ -35,6 +38,26 @@ public sealed class OffsetStore
     public IReadOnlyList<string> ProcessNames =>
         _file.ProcessNames is { Count: > 0 } list ? list : new List<string> { _file.ProcessName };
     public string GameVersion => _file.GameVersion;
+
+    /// <summary>The module size the offsets were verified against, or null when it is missing or not a number yet.</summary>
+    public long? ExpectedModuleSize
+    {
+        get
+        {
+            if (_file.ModuleSize is not { } el) return null;
+            try
+            {
+                if (el.ValueKind == JsonValueKind.Number) return el.GetInt64();
+                if (el.ValueKind == JsonValueKind.String)
+                {
+                    var s = el.GetString()!.Trim();
+                    return s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Convert.ToInt64(s[2..], 16) : long.Parse(s);
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or OverflowException or InvalidOperationException) { }
+            return null; // for example the placeholder "UNSET"
+        }
+    }
 
     public static OffsetStore Load(string path)
     {

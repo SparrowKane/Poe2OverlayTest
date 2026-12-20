@@ -1,5 +1,6 @@
 {
   "gameVersion": "UNSET",
+  "moduleSize": "UNSET",
   "processNames": [ "PathOfExile", "PathOfExileSteam", "PathOfExile_x64", "PathOfExile_KG", "PathOfExileEGS" ],
   "signatures": {
     "GameStates": {

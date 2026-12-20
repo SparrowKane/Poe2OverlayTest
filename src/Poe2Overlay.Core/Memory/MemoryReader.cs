@@ -39,23 +39,44 @@ public sealed class MemoryReader
         return result;
     }
 
-    /// <summary>Reads a [begin, end) pointer pair as a contiguous array of fixed-size elements.</summary>
-    public T[] ReadStdVector<T>(nint vectorAddress) where T : unmanaged
+    /// <summary>
+    /// Reads a [begin, end) pointer pair as a contiguous array of fixed-size elements.
+    /// At most <paramref name="maxCount"/> + 1 elements are read, so a stale offset cannot cause a huge read. A result
+    /// longer than <paramref name="maxCount"/> therefore means "too many": callers should treat it as implausible.
+    /// </summary>
+    public T[] ReadStdVector<T>(nint vectorAddress, int maxCount = 1_000_000) where T : unmanaged
     {
         var begin = ReadPointer(vectorAddress);
         var end = ReadPointer(vectorAddress + 8);
         var size = Unsafe.SizeOf<T>();
         if (begin == 0 || end <= begin) return Array.Empty<T>();
-        return ReadArray<T>(begin, (int)((end - begin) / size));
+        var count = (long)(end - begin) / size;
+        var toRead = (int)Math.Min(count, (long)Math.Max(maxCount, 0) + 1);
+        return ReadArray<T>(begin, toRead);
+    }
+
+    /// <summary>
+    /// Reads bytes for a string. If the full-length read fails, the string may sit at the end of a readable page,
+    /// so retry with just the bytes up to the next 4 KB boundary. The caller still has to find a terminator in them.
+    /// </summary>
+    private byte[]? ReadStringBytes(nint address, int maxBytes)
+    {
+        var bytes = _game.ReadBytes(address, maxBytes);
+        if (bytes is not null) return bytes;
+
+        var toPageEnd = 0x1000 - (int)(address & 0xFFF);
+        return toPageEnd < maxBytes ? _game.ReadBytes(address, toPageEnd) : null;
     }
 
     public string ReadUtf16(nint address, int maxChars = 256)
     {
-        var bytes = _game.ReadBytes(address, maxChars * 2);
+        var bytes = ReadStringBytes(address, maxChars * 2);
         if (bytes is null) return string.Empty;
         var s = Encoding.Unicode.GetString(bytes);
         var nul = s.IndexOf('\0');
-        return nul >= 0 ? s[..nul] : s;
+        if (nul >= 0) return s[..nul];
+        // No terminator: only trust a full-length read. A short (end-of-page) read could be cut off mid-string.
+        return bytes.Length == maxChars * 2 ? s : string.Empty;
     }
 
     /// <summary>
@@ -76,9 +97,11 @@ public sealed class MemoryReader
 
     public string ReadUtf8(nint address, int maxBytes = 256)
     {
-        var bytes = _game.ReadBytes(address, maxBytes);
+        var bytes = ReadStringBytes(address, maxBytes);
         if (bytes is null) return string.Empty;
         var nul = Array.IndexOf(bytes, (byte)0);
-        return Encoding.UTF8.GetString(bytes, 0, nul >= 0 ? nul : bytes.Length);
+        if (nul >= 0) return Encoding.UTF8.GetString(bytes, 0, nul);
+        // No terminator: only trust a full-length read (see ReadUtf16).
+        return bytes.Length == maxBytes ? Encoding.UTF8.GetString(bytes) : string.Empty;
     }
 }

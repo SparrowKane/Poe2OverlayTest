@@ -14,6 +14,7 @@ Console.WriteLine($"Waiting for {string.Join(" / ", offsets.ProcessNames)}...");
 GameProcess? game;
 while ((game = GameProcess.Attach(offsets.ProcessNames)) is null) Thread.Sleep(1000);
 Console.WriteLine($"Attached to {game.Process.ProcessName}. Base 0x{game.BaseAddress:X}, size 0x{game.ModuleSize:X}");
+CheckGameBuild();
 
 var memory = new MemoryReader(game);
 var signatures = new SignatureScanner(game);
@@ -50,6 +51,7 @@ var loader = new PluginLoader();
 loader.LoadFrom(Path.Combine(baseDir, "plugins"), ctx);
 
 var lastEntities = new List<EntityInfo>();
+var snapshot = new List<(string Label, nint Address, byte[] Data)>(); // used by the snap / diff commands
 
 // ---- Command prompt (read-only helpers for exploring the game) ----
 var commandThread = new Thread(() => RunCommands()) { IsBackground = true };
@@ -77,6 +79,8 @@ void RunCommands()
                 case "heapscan": HeapScanCommand(); break;
                 case "unique": UniqueCommand(parts); break;
                 case "read": ReadCommand(parts); break;
+                case "snap": SnapCommand(parts); break;
+                case "diff": DiffCommand(parts); break;
                 default: PrintHelp(); break;
             }
         }
@@ -85,7 +89,8 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base");
+    "Commands:  state | player | buffs | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base\n" +
+    "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
 string Rva(nint address)
 {
@@ -130,7 +135,107 @@ void BuffsCommand()
     if (buffs is null) { Console.WriteLine($"Buffs unavailable: {reader.Status}"); return; }
     Console.WriteLine($"{buffs.Count} active effects:");
     foreach (var b in buffs)
-        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}{(b.IsFlask ? "   flask" : "")}");
+        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}   type {b.BuffType}{(b.IsFlask ? "   flask" : "")}");
+}
+
+// Compares the running game's main module size with offsets.json. Only warns: nothing is blocked.
+void CheckGameBuild()
+{
+    var running = (long)game!.ModuleSize;
+    var expected = offsets.ExpectedModuleSize;
+
+    var fileVersion = "";
+    try { fileVersion = game.MainModule.FileVersionInfo.FileVersion ?? ""; } catch { /* not available */ }
+    if (!string.IsNullOrWhiteSpace(fileVersion)) Console.WriteLine($"Game executable file version: {fileVersion}");
+
+    if (expected is null)
+        Console.WriteLine($"[build] offsets.json has no usable moduleSize yet. While the offsets are known to work, set \"moduleSize\": \"0x{running:X}\" there to turn on the patch check.");
+    else if (expected == running)
+        Console.WriteLine($"[build] the game's module size matches offsets.json (0x{running:X}).");
+    else
+        Console.WriteLine($"[build] WARNING: the game's module size is 0x{running:X} but offsets.json was verified against 0x{expected:X}. " +
+                          "The game has probably been patched, so offsets and signatures may be outdated. Plugins will still run.");
+}
+
+bool TryParseNumber(string s, out int value) =>
+    s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        ? int.TryParse(s[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)
+        : int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+// snap + diff: a read-only way to find which field in memory changes when something happens in game.
+//   snap Player            remember the bytes of the player's Player component
+//   (gain experience in game)
+//   diff                   list the 4-byte fields that changed; 'diff up' lists only the ones that increased
+void SnapCommand(string[] p)
+{
+    if (p.Length < 2)
+    {
+        Console.WriteLine("Usage: snap <component name | all | 0xaddress> [bytes]   (default 0x800 bytes per region)");
+        return;
+    }
+
+    var size = 0x800;
+    if (p.Length > 2 && !TryParseNumber(p[2], out size)) { Console.WriteLine("Could not read the byte count."); return; }
+    size = Math.Clamp(size, 0x40, 0x4000);
+
+    var targets = new List<(string Label, nint Address)>();
+    if (p[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+    {
+        if (!long.TryParse(p[1][2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var raw)) { Console.WriteLine("Could not read the address."); return; }
+        targets.Add((p[1], (nint)raw));
+    }
+    else
+    {
+        var playerAddress = reader.ReadLocalPlayer();
+        var entity = playerAddress == 0 ? null : reader.ReadEntity(playerAddress);
+        if (entity is null) { Console.WriteLine($"No player entity: {reader.Status}"); return; }
+
+        if (p[1].Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var (name, component) in entity.Components.OrderBy(c => c.Value)) targets.Add((name, component));
+        }
+        else
+        {
+            var match = entity.Components.FirstOrDefault(c => c.Key.Equals(p[1], StringComparison.OrdinalIgnoreCase));
+            if (match.Key is null) { Console.WriteLine($"No component named '{p[1]}'. Use 'player' to list them."); return; }
+            targets.Add((match.Key, match.Value));
+        }
+    }
+
+    snapshot.Clear();
+    foreach (var (label, address) in targets)
+    {
+        // A region can run into unreadable memory, so retry with smaller sizes.
+        byte[]? data = null;
+        for (var s = size; s >= 0x40 && data is null; s /= 2) data = game!.ReadBytes(address, s);
+        if (data is null) { Console.WriteLine($"  {label}: could not read 0x{address:X}"); continue; }
+        snapshot.Add((label, address, data));
+    }
+    Console.WriteLine($"Snapshot of {snapshot.Count} region(s), {snapshot.Sum(s => s.Data.Length)} bytes. Do something in game, then run 'diff'.");
+    Console.WriteLine("Component addresses can change after an area change, so take a fresh snapshot if you changed area.");
+}
+
+void DiffCommand(string[] p)
+{
+    if (snapshot.Count == 0) { Console.WriteLine("Take a snapshot first: snap <component|all|0xaddr> [bytes]"); return; }
+    var onlyUp = p.Length > 1 && p[1].Equals("up", StringComparison.OrdinalIgnoreCase);
+
+    var total = 0;
+    foreach (var (label, address, old) in snapshot)
+    {
+        var now = game!.ReadBytes(address, old.Length);
+        if (now is null) { Console.WriteLine($"  {label}: could not read 0x{address:X} again"); continue; }
+
+        for (var o = 0; o + 4 <= old.Length; o += 4)
+        {
+            var before = BitConverter.ToUInt32(old, o);
+            var after = BitConverter.ToUInt32(now, o);
+            if (before == after || (onlyUp && after <= before)) continue;
+            Console.WriteLine($"  {label,-24} +0x{o:X3}: {before} -> {after}   (0x{before:X8} -> 0x{after:X8}, change {(long)after - before:+#;-#;0})");
+            total++;
+        }
+    }
+    Console.WriteLine($"{total} changed 4-byte field(s). 'snap' again to start from a new baseline.");
 }
 
 string Seconds(float s) => float.IsNaN(s) || float.IsInfinity(s) || s > 100000f ? "--" : $"{s:0.0}s";

@@ -62,6 +62,11 @@ public sealed class BuffListPlugin : IPlugin
 
     private const float PermanentThresholdSeconds = 100000f; // anything longer is shown without a timer
 
+    // TEMPORARY: effect type logging. Writes each distinct "name<TAB>type" pair to data\BuffList.types.txt so the
+    // buff type byte can be mapped from normal play. To remove it: delete this constant, the two fields below,
+    // the section "TEMPORARY: effect type logging", and the two lines marked TEMPORARY.
+    private static readonly bool LogEffectTypes = true; // static readonly (not const) so flipping it gives no unreachable-code warning
+
     // All colors must be fully opaque (alpha FF): the overlay window uses a transparency key, and translucent
     // colors would blend with it and leave fringes.
     private const uint ColorTitle = 0xFFFFFFFF;
@@ -84,6 +89,8 @@ public sealed class BuffListPlugin : IPlugin
     private PluginContext? _ctx;
     private string _settingsPath = "";
     private string _seenPath = "";
+    private string _typesPath = "";                                         // TEMPORARY: effect type logging
+    private readonly HashSet<string> _seenTypes = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
     private DateTime _lastWrite = DateTime.MinValue;
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
 
@@ -101,6 +108,7 @@ public sealed class BuffListPlugin : IPlugin
         _ctx = context;
         _settingsPath = Path.Combine(context.DataDirectory, "BuffList.json");
         _seenPath = Path.Combine(context.DataDirectory, "BuffList.seen.txt");
+        _typesPath = Path.Combine(context.DataDirectory, "BuffList.types.txt"); // TEMPORARY: effect type logging
 
         try
         {
@@ -110,6 +118,7 @@ public sealed class BuffListPlugin : IPlugin
         }
         catch { /* the seen list is only a convenience */ }
 
+        LoadSeenTypes(); // TEMPORARY: effect type logging
         LoadSettings();
     }
 
@@ -209,6 +218,37 @@ public sealed class BuffListPlugin : IPlugin
         catch { /* ignore: not essential */ }
     }
 
+    // ---- TEMPORARY: effect type logging --------------------------------------------------------------------
+
+    private void LoadSeenTypes()
+    {
+        if (!LogEffectTypes) return;
+        try
+        {
+            if (File.Exists(_typesPath))
+                foreach (var line in File.ReadLines(_typesPath))
+                    if (line.Trim().Length > 0) _seenTypes.Add(line.Trim());
+        }
+        catch { /* only a convenience */ }
+    }
+
+    /// <summary>Appends every effect name/type pair not seen before, including effects hidden in the overlay.</summary>
+    private void RecordTypes(IEnumerable<BuffInfo> buffs)
+    {
+        if (!LogEffectTypes) return;
+
+        List<string>? fresh = null;
+        foreach (var buff in buffs)
+        {
+            var line = $"{buff.Name}\t{buff.BuffType}";
+            if (_seenTypes.Add(line)) (fresh ??= new List<string>()).Add(line);
+        }
+
+        if (fresh is null) return;
+        try { File.AppendAllLines(_typesPath, fresh); }
+        catch { /* ignore: not essential */ }
+    }
+
     // ---- tick (reads game data) ----------------------------------------------------------------------------
 
     public void Tick()
@@ -231,6 +271,7 @@ public sealed class BuffListPlugin : IPlugin
             if (buffs is null) { _snapshot = null; return; }
 
             RecordNewNames(buffs);
+            RecordTypes(buffs); // TEMPORARY: effect type logging
             var config = _config;
             var visible = buffs.Where(b => !IsHidden(config, b)).ToList();
             _snapshot = new Snapshot(visible, buffs.Count - visible.Count, now);

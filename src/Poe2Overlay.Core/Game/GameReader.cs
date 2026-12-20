@@ -17,8 +17,11 @@ public sealed record StateInfo(GameStateKind Current, bool InGameActive, nint In
 
 public sealed record AreaSummary(nint AreaInstance, int Level, uint Hash);
 
-/// <summary>One active buff or debuff. Name is the game's internal id, not the text shown in game.</summary>
-public sealed record BuffInfo(string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask);
+/// <summary>
+/// One active buff or debuff. Name is the game's internal id, not the text shown in game.
+/// BuffType is the raw type byte from the buff definition (4 = flask; the other values are not mapped yet).
+/// </summary>
+public sealed record BuffInfo(string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask, byte BuffType = 0);
 
 /// <summary>
 /// Walks the game's own pointer chain, read-only:
@@ -44,7 +47,10 @@ public sealed class GameReader
     private readonly int _playerName, _playerLevel;
     private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _defName, _defType;
     private const byte FlaskBuffType = 4;
+    private const int MaxComponents = 1024; // more than this in an entity's component list means a stale offset
+    private const int MaxEffects = 256;     // same for the Buffs component's effect list
     private readonly Dictionary<nint, (string Name, byte Type)> _buffDefCache = new();
+    private readonly HashSet<string> _buffIssues = new(); // buff problems currently being reported (guarded by _lock)
 
     private readonly object _lock = new();
     private readonly Dictionary<nint, Dictionary<string, int>> _componentIndexCache = new();
@@ -270,8 +276,8 @@ public sealed class GameReader
         var components = new Dictionary<string, nint>();
         var lookup = _mem.ReadPointer(details + _detLookup);
         var index = lookup == 0 ? null : GetComponentIndex(lookup);
-        var list = _mem.ReadStdVector<nint>(address + _entComponents);
-        if (list.Length > 1024) return null;
+        var list = _mem.ReadStdVector<nint>(address + _entComponents, MaxComponents);
+        if (list.Length > MaxComponents) return null;
         if (index is not null)
         {
             foreach (var (name, i) in index)
@@ -369,12 +375,28 @@ public sealed class GameReader
 
         var entity = ReadEntity(address);
         if (entity is null || !entity.IsValid) return null;
-        if (!entity.TryGetComponent("Buffs", out var buffs)) return new List<BuffInfo>();
+        if (!entity.TryGetComponent("Buffs", out var buffs))
+        {
+            // If the player's other components resolved but Buffs did not, the component name or lookup probably
+            // changed. Without any Life component the entity is just not ready, which is not worth reporting.
+            SetBuffIssue("no-component", entity.TryGetComponent("Life", out _)
+                ? "[buffs] the player entity has no Buffs component although its other components were found (component list changed?)"
+                : null);
+            return new List<BuffInfo>();
+        }
+        SetBuffIssue("no-component", null);
 
-        var effects = _mem.ReadStdVector<nint>(buffs + _buffsList);
-        if (effects.Length > 256) return null; // implausible: Buffs offsets probably stale
+        var effects = _mem.ReadStdVector<nint>(buffs + _buffsList, MaxEffects);
+        if (effects.Length > MaxEffects)
+        {
+            SetBuffIssue("implausible-count",
+                $"[buffs] the effect list looks implausible (more than {MaxEffects} entries); Buffs.StatusEffects offset is probably stale");
+            return null;
+        }
+        SetBuffIssue("implausible-count", null);
 
         var byName = new Dictionary<string, BuffInfo>();
+        var unnamed = 0;
         foreach (var effect in effects)
         {
             if (effect == 0) continue;
@@ -382,7 +404,7 @@ public sealed class GameReader
             if (definition == 0) continue;
 
             var (name, type) = GetBuffDefinition(definition);
-            if (name.Length == 0) continue;
+            if (name.Length == 0) { unnamed++; continue; }
 
             var total = _mem.Read<float>(effect + _effTotal);
             var left = _mem.Read<float>(effect + _effLeft);
@@ -390,12 +412,41 @@ public sealed class GameReader
             var stacks = charges > 0 ? charges : 1;
 
             if (byName.TryGetValue(name, out var existing))
-                byName[name] = existing with { Stacks = existing.Stacks + stacks, TimeLeft = Math.Max(existing.TimeLeft, left) };
+            {
+                // Keep the longest time left, together with the total time of that same effect.
+                var longer = left > existing.TimeLeft;
+                byName[name] = existing with
+                {
+                    Stacks = existing.Stacks + stacks,
+                    TimeLeft = longer ? left : existing.TimeLeft,
+                    TotalTime = longer ? total : existing.TotalTime,
+                };
+            }
             else
-                byName[name] = new BuffInfo(name, left, total, stacks, type == FlaskBuffType);
+                byName[name] = new BuffInfo(name, left, total, stacks, type == FlaskBuffType, type);
         }
 
+        // Effects were read but none had a readable name: the definition/name offsets are probably stale.
+        SetBuffIssue("unreadable-names", byName.Count == 0 && unnamed > 0
+            ? $"[buffs] {unnamed} effect(s) were read but none had a readable name; BuffDefinition.Name offset is probably stale"
+            : null);
+
         return byName.Values.OrderByDescending(b => b.IsFlask).ThenBy(b => b.Name).ToList();
+    }
+
+    /// <summary>
+    /// Reports a buff-reading problem once when it starts, and again only if it clears and comes back.
+    /// Pass null as the message to say the problem is not present. Does not touch <see cref="Status"/>.
+    /// </summary>
+    private void SetBuffIssue(string key, string? message)
+    {
+        bool report;
+        lock (_lock)
+        {
+            if (message is null) { _buffIssues.Remove(key); return; }
+            report = _buffIssues.Add(key);
+        }
+        if (report) _log(message);
     }
 
     private (string Name, byte Type) GetBuffDefinition(nint definition)
