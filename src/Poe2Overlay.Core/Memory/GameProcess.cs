@@ -1,0 +1,130 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace Poe2Overlay.Core.Memory;
+
+/// <summary>
+/// Read-only handle to the game process. Opens with PROCESS_VM_READ only:
+/// this framework has no write or input-injection code by design.
+/// </summary>
+public sealed class GameProcess : IDisposable
+{
+    private IntPtr _handle;
+
+    public Process Process { get; }
+    public ProcessModule MainModule { get; }
+    public nint BaseAddress => MainModule.BaseAddress;
+    public int ModuleSize => MainModule.ModuleMemorySize;
+
+    private GameProcess(Process process, IntPtr handle)
+    {
+        Process = process;
+        _handle = handle;
+        MainModule = process.MainModule ?? throw new InvalidOperationException("No main module.");
+    }
+
+    public static GameProcess? Attach(string processName) => Attach(new[] { processName });
+
+    /// <summary>Tries each executable name in order and attaches to the first process that can be opened.</summary>
+    public static GameProcess? Attach(IEnumerable<string> processNames)
+    {
+        foreach (var name in processNames)
+        {
+            GameProcess? attached = null;
+            foreach (var proc in Process.GetProcessesByName(name))
+            {
+                if (attached is null) attached = TryAttach(proc);
+                if (!ReferenceEquals(attached?.Process, proc)) proc.Dispose();
+            }
+            if (attached is not null) return attached;
+        }
+        return null;
+    }
+
+    private static GameProcess? TryAttach(Process proc)
+    {
+        var handle = IntPtr.Zero;
+        try
+        {
+            handle = NativeMethods.OpenProcess(
+                NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_QUERY_INFORMATION, false, proc.Id);
+            return handle == IntPtr.Zero ? null : new GameProcess(proc, handle);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
+        {
+            // MainModule can throw while the process is starting, exiting, or not accessible. Retry next poll.
+            if (handle != IntPtr.Zero) NativeMethods.CloseHandle(handle);
+            return null;
+        }
+    }
+
+    private IntPtr _window;
+    private long _windowCheckedAt;
+
+    /// <summary>Main window handle, re-queried about once a second (it is 0 until the window exists).</summary>
+    public IntPtr GetWindowHandle()
+    {
+        var now = Environment.TickCount64;
+        if (_window == IntPtr.Zero || now - _windowCheckedAt > 1000)
+        {
+            _windowCheckedAt = now;
+            try { Process.Refresh(); _window = Process.MainWindowHandle; } catch (InvalidOperationException) { _window = IntPtr.Zero; }
+        }
+        return _window;
+    }
+
+    public bool IsAlive => !Process.HasExited;
+
+    public bool TryRead(nint address, Span<byte> destination)
+    {
+        if (address == 0 || destination.IsEmpty) return false;
+        return NativeMethods.ReadProcessMemory(_handle, address, ref destination[0], destination.Length, out var read)
+               && read == destination.Length;
+    }
+
+    public byte[]? ReadBytes(nint address, int length)
+    {
+        var buf = new byte[length];
+        return TryRead(address, buf) ? buf : null;
+    }
+
+    /// <summary>
+    /// Lists committed, readable memory regions. With privateOnly, only heap-style
+    /// (MEM_PRIVATE) regions are returned, which is where game objects live.
+    /// </summary>
+    public List<(nint Base, long Size)> ReadableRegions(bool privateOnly)
+    {
+        const uint MEM_COMMIT = 0x1000;
+        const uint MEM_PRIVATE = 0x20000;
+        const uint PAGE_GUARD = 0x100;
+        const uint READABLE = 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80;
+        const long MaxAddress = 0x7FFFFFFEFFFF;
+
+        var result = new List<(nint, long)>();
+        var infoSize = (nuint)Marshal.SizeOf<NativeMethods.MEMORY_BASIC_INFORMATION>();
+        long address = 0;
+
+        while (address < MaxAddress)
+        {
+            if (NativeMethods.VirtualQueryEx(_handle, (IntPtr)address, out var mbi, infoSize) == 0) break;
+
+            var size = (long)mbi.RegionSize;
+            var readable = mbi.State == MEM_COMMIT
+                           && (mbi.Protect & PAGE_GUARD) == 0
+                           && (mbi.Protect & READABLE) != 0;
+            if (readable && (!privateOnly || mbi.Type == MEM_PRIVATE))
+                result.Add((mbi.BaseAddress, size));
+
+            var next = (long)mbi.BaseAddress + size;
+            if (size <= 0 || next <= address) break;
+            address = next;
+        }
+        return result;
+    }
+
+    public void Dispose()
+    {
+        if (_handle != IntPtr.Zero) { NativeMethods.CloseHandle(_handle); _handle = IntPtr.Zero; }
+    }
+}

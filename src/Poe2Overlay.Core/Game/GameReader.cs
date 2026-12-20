@@ -1,0 +1,344 @@
+using Poe2Overlay.Core.Entities;
+using Poe2Overlay.Core.Memory;
+using Poe2Overlay.Core.Offsets;
+
+namespace Poe2Overlay.Core.Game;
+
+/// <summary>Order matches the game's state table (GameState.StatesArray).</summary>
+public enum GameStateKind
+{
+    AreaLoading, ChangePassword, Credits, Escape, InGame, PreGame, Login,
+    Waiting, CreateCharacter, SelectCharacter, DeleteCharacter, Loading, Unknown,
+}
+
+/// <param name="Current">The state on top of the game's state stack (for example Escape while the menu is open).</param>
+/// <param name="InGameActive">True while the in-game state is somewhere on the stack, so its data is live.</param>
+public sealed record StateInfo(GameStateKind Current, bool InGameActive, nint InGameState);
+
+public sealed record AreaSummary(nint AreaInstance, int Level, uint Hash);
+
+/// <summary>
+/// Walks the game's own pointer chain, read-only:
+///   "GameStates" static -> game-state object -> InGameState -> area instance -> local player entity -> components.
+/// Everything game-specific comes from offsets.json, and each hop is validated, so a stale offset after a patch
+/// shows up as a clear <see cref="Status"/> message instead of garbage values.
+/// </summary>
+public sealed class GameReader
+{
+    private readonly MemoryReader _mem;
+    private readonly OffsetStore _off;
+    private readonly SignatureScanner _scanner;
+    private readonly Action<string> _log;
+
+    private readonly int _curStates, _statesArray, _stateStride, _stateCount, _inGameIndex;
+    private readonly int _areaInstanceAt, _areaLevel, _areaHash, _localPlayer, _awake, _sleeping;
+    private readonly int _mapSize, _nodeLeft, _nodeParent, _nodeRight, _nodeIsNil, _nodeKey, _nodeValue;
+    private readonly int _entDetails, _entComponents, _entId, _entValid;
+    private readonly int _detName, _detLookup;
+    private readonly int _lookNames, _recSize, _recName, _recIndex;
+    private readonly int _hdrEntity;
+    private readonly int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
+    private readonly int _playerName, _playerLevel;
+
+    private readonly object _lock = new();
+    private readonly Dictionary<nint, Dictionary<string, int>> _componentIndexCache = new();
+    private readonly HashSet<string> _failedSignatures = new();
+    private nint _gameStatesStatic, _areaChangeStatic;
+    private DateTime _nextResolve = DateTime.MinValue;
+    private int _lastAreaChange = -1;
+
+    public GameReader(MemoryReader mem, OffsetStore off, SignatureScanner scanner, Action<string> log)
+    {
+        _mem = mem; _off = off; _scanner = scanner; _log = log;
+
+        _curStates = off.Offset("GameState", "CurrentStateVector");
+        _statesArray = off.Offset("GameState", "StatesArray");
+        _stateStride = off.Offset("GameState", "StateStride");
+        _stateCount = off.Offset("GameState", "StateCount");
+        _inGameIndex = off.Offset("GameState", "InGameStateIndex");
+
+        _areaInstanceAt = off.Offset("InGameState", "AreaInstance");
+        _areaLevel = off.Offset("AreaInstance", "AreaLevel");
+        _areaHash = off.Offset("AreaInstance", "AreaHash");
+        _localPlayer = off.Offset("AreaInstance", "LocalPlayer");
+        _awake = off.Offset("AreaInstance", "AwakeEntities");
+        _sleeping = off.Offset("AreaInstance", "SleepingEntities");
+
+        _mapSize = off.Offset("StdMap", "Size");
+        _nodeLeft = off.Offset("StdMap", "NodeLeft");
+        _nodeParent = off.Offset("StdMap", "NodeParent");
+        _nodeRight = off.Offset("StdMap", "NodeRight");
+        _nodeIsNil = off.Offset("StdMap", "NodeIsNil");
+        _nodeKey = off.Offset("StdMap", "NodeKey");
+        _nodeValue = off.Offset("StdMap", "NodeValue");
+
+        _entDetails = off.Offset("Entity", "Details");
+        _entComponents = off.Offset("Entity", "ComponentList");
+        _entId = off.Offset("Entity", "Id");
+        _entValid = off.Offset("Entity", "IsValid");
+        _detName = off.Offset("EntityDetails", "Name");
+        _detLookup = off.Offset("EntityDetails", "ComponentLookup");
+        _lookNames = off.Offset("ComponentLookup", "NameIndexVector");
+        _recSize = off.Offset("ComponentLookup", "RecordSize");
+        _recName = off.Offset("ComponentLookup", "RecordName");
+        _recIndex = off.Offset("ComponentLookup", "RecordIndex");
+        _hdrEntity = off.Offset("ComponentHeader", "Entity");
+
+        _lifeHealth = off.Offset("Life", "Health");
+        _lifeMana = off.Offset("Life", "Mana");
+        _lifeEs = off.Offset("Life", "EnergyShield");
+        _vitalTotal = off.Offset("Vital", "Total");
+        _vitalCurrent = off.Offset("Vital", "Current");
+        _playerName = off.Offset("Player", "Name");
+        _playerLevel = off.Offset("Player", "Level");
+    }
+
+    /// <summary>Human-readable reason for the most recent failure (or "ok").</summary>
+    public string Status { get; private set; } = "starting";
+
+    public bool IsResolved => _gameStatesStatic != 0;
+    public nint GameStatesStatic => _gameStatesStatic;
+
+    // ---- static addresses ------------------------------------------------------------------------------------
+
+    /// <summary>Finds the static addresses via signatures. Retries every few seconds until it succeeds.</summary>
+    public bool EnsureResolved()
+    {
+        lock (_lock)
+        {
+            if (_gameStatesStatic != 0) return true;
+            if (DateTime.UtcNow < _nextResolve) return false;
+            _nextResolve = DateTime.UtcNow.AddSeconds(3);
+
+            _gameStatesStatic = ResolveSignature("GameStates");
+            if (_areaChangeStatic == 0) _areaChangeStatic = ResolveSignature("AreaChangeCounter");
+            if (_gameStatesStatic == 0) Status = "GameStates signature not resolved (placeholder or outdated pattern)";
+            return _gameStatesStatic != 0;
+        }
+    }
+
+    private nint ResolveSignature(string name)
+    {
+        var sig = _off.Signature(name);
+        if (sig is null) { LogOnce(name, $"[sig] {name}: not defined in offsets.json"); return 0; }
+        try
+        {
+            var address = _scanner.FindRipRelative(sig.Pattern, sig.OperandOffset, sig.InstructionLength);
+            if (address is null) { LogOnce(name, $"[sig] {name}: NOT FOUND (pattern outdated?)"); return 0; }
+            _log($"[sig] {name}: 0x{address.Value:X}");
+            return address.Value;
+        }
+        catch (FormatException) { LogOnce(name, $"[sig] {name}: pattern is still a placeholder."); return 0; }
+    }
+
+    private void LogOnce(string key, string message)
+    {
+        if (_failedSignatures.Add(key)) _log(message);
+    }
+
+    /// <summary>Counter that increases on every area change. Used to drop caches that depend on the area.</summary>
+    public int AreaChangeCount => _areaChangeStatic == 0 ? 0 : _mem.Read<int>(_areaChangeStatic);
+
+    private void DropCachesOnAreaChange()
+    {
+        var counter = AreaChangeCount;
+        if (counter == _lastAreaChange) return;
+        _lastAreaChange = counter;
+        lock (_lock) _componentIndexCache.Clear();
+    }
+
+    // ---- state -> area -> player -----------------------------------------------------------------------------
+
+    public StateInfo? ReadStates()
+    {
+        if (!EnsureResolved()) return null;
+
+        var stateObject = _mem.ReadPointer(_gameStatesStatic);
+        if (stateObject == 0) { Status = "game-state object pointer is null"; return null; }
+
+        var table = stateObject + _statesArray;
+        var inGame = _mem.ReadPointer(table + _inGameIndex * _stateStride);
+        if (inGame == 0) { Status = "InGameState pointer is null"; return null; }
+
+        // The state stack is a vector of fixed-size records; the first 8 bytes of each is the state pointer.
+        var begin = _mem.ReadPointer(stateObject + _curStates);
+        var end = _mem.ReadPointer(stateObject + _curStates + 8);
+        var count = begin == 0 || end <= begin ? 0 : (int)((end - begin) / _stateStride);
+        if (count is < 1 or > 32) { Status = "state stack looks invalid (GameState offsets stale?)"; return null; }
+
+        var inGameActive = false;
+        nint top = 0;
+        for (var i = 0; i < count; i++)
+        {
+            top = _mem.ReadPointer(begin + i * _stateStride);
+            if (top == inGame) inGameActive = true;
+        }
+
+        var kind = GameStateKind.Unknown;
+        for (var i = 0; i < _stateCount && i <= (int)GameStateKind.Unknown; i++)
+        {
+            if (_mem.ReadPointer(table + i * _stateStride) == top) { kind = (GameStateKind)i; break; }
+        }
+        return new StateInfo(kind, inGameActive, inGame);
+    }
+
+    /// <summary>Area instance pointer, or 0 when not in a game area (menus, loading screens).</summary>
+    public nint ReadAreaInstance()
+    {
+        var states = ReadStates();
+        if (states is null) return 0;
+        if (!states.InGameActive) { Status = $"not in game (state: {states.Current})"; return 0; }
+        var area = _mem.ReadPointer(states.InGameState + _areaInstanceAt);
+        if (area == 0) Status = "area instance pointer is null";
+        return area;
+    }
+
+    public AreaSummary? ReadAreaSummary()
+    {
+        var area = ReadAreaInstance();
+        if (area == 0) return null;
+        return new AreaSummary(area, _mem.Read<byte>(area + _areaLevel), _mem.Read<uint>(area + _areaHash));
+    }
+
+    public nint ReadLocalPlayer()
+    {
+        var area = ReadAreaInstance();
+        if (area == 0) return 0;
+        var player = _mem.ReadPointer(area + _localPlayer);
+        if (player == 0) Status = "local player pointer is null (still loading?)";
+        return player;
+    }
+
+    // ---- entities --------------------------------------------------------------------------------------------
+
+    /// <summary>Number of entries in the awake / sleeping entity maps.</summary>
+    public (int Awake, int Sleeping) ReadEntityCounts()
+    {
+        var area = ReadAreaInstance();
+        if (area == 0) return (0, 0);
+        return (_mem.Read<int>(area + _awake + _mapSize), _mem.Read<int>(area + _sleeping + _mapSize));
+    }
+
+    /// <summary>Walks the entity std::map (a red-black tree). Debug-grade speed: several reads per node.</summary>
+    public IEnumerable<(uint Id, nint Entity)> EnumerateEntities(bool sleeping = false, int maxNodes = 20_000)
+    {
+        var area = ReadAreaInstance();
+        if (area == 0) yield break;
+
+        var map = area + (sleeping ? _sleeping : _awake);
+        var head = _mem.ReadPointer(map);
+        var size = _mem.Read<int>(map + _mapSize);
+        if (head == 0 || size <= 0 || size > maxNodes) yield break;
+
+        var root = _mem.ReadPointer(head + _nodeParent);
+        var stack = new Stack<nint>();
+        var visited = new HashSet<nint>();
+        stack.Push(root);
+
+        while (stack.Count > 0 && visited.Count < maxNodes)
+        {
+            var node = stack.Pop();
+            if (node == 0 || !visited.Add(node)) continue;
+            if (_mem.Read<byte>(node + _nodeIsNil) != 0) continue;
+
+            yield return (_mem.Read<uint>(node + _nodeKey), _mem.ReadPointer(node + _nodeValue));
+            stack.Push(_mem.ReadPointer(node + _nodeLeft));
+            stack.Push(_mem.ReadPointer(node + _nodeRight));
+        }
+    }
+
+    public EntityView? ReadEntity(nint address)
+    {
+        if (address == 0) return null;
+        var details = _mem.ReadPointer(address + _entDetails);
+        if (details == 0) return null;
+
+        var components = new Dictionary<string, nint>();
+        var lookup = _mem.ReadPointer(details + _detLookup);
+        var index = lookup == 0 ? null : GetComponentIndex(lookup);
+        var list = _mem.ReadStdVector<nint>(address + _entComponents);
+        if (list.Length > 1024) return null;
+        if (index is not null)
+        {
+            foreach (var (name, i) in index)
+                if (i >= 0 && i < list.Length && list[i] != 0) components[name] = list[i];
+        }
+
+        var validByte = _mem.Read<byte>(address + _entValid);
+        return new EntityView
+        {
+            Address = address,
+            Id = _mem.Read<uint>(address + _entId),
+            IsValid = (validByte & 0x01) == 0, // bit 0 set means invalid
+            Path = _mem.ReadStdWString(details + _detName),
+            Components = components,
+        };
+    }
+
+    private Dictionary<string, int>? GetComponentIndex(nint lookup)
+    {
+        lock (_lock)
+        {
+            if (_componentIndexCache.TryGetValue(lookup, out var cached)) return cached;
+            if (_componentIndexCache.Count > 512) _componentIndexCache.Clear();
+
+            var begin = _mem.ReadPointer(lookup + _lookNames);
+            var end = _mem.ReadPointer(lookup + _lookNames + 8);
+            if (begin == 0 || end <= begin) return null;
+            var count = (int)((end - begin) / _recSize);
+            if (count is <= 0 or > 512) return null;
+
+            var map = new Dictionary<string, int>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var record = begin + i * _recSize;
+                var name = _mem.ReadUtf8(_mem.ReadPointer(record + _recName), 64);
+                var slot = _mem.Read<int>(record + _recIndex);
+                if (name.Length > 0 && slot >= 0) map[name] = slot;
+            }
+            if (map.Count == 0) return null;
+            _componentIndexCache[lookup] = map;
+            return map;
+        }
+    }
+
+    // ---- local player ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Reads the local player's vitals. Returns null (and sets <see cref="Status"/>) if any validation fails,
+    /// including a Life component that does not point back at the player entity.
+    /// </summary>
+    public EntityInfo? ReadLocalPlayerInfo()
+    {
+        if (!EnsureResolved()) return null;
+        DropCachesOnAreaChange();
+
+        var address = ReadLocalPlayer();
+        if (address == 0) return null;
+
+        var entity = ReadEntity(address);
+        if (entity is null) { Status = "could not read the player entity (Entity offsets stale?)"; return null; }
+        if (!entity.IsValid) { Status = "player entity is flagged invalid"; return null; }
+        if (!entity.TryGetComponent("Life", out var life)) { Status = "player entity has no Life component (lookup offsets stale?)"; return null; }
+        if (_mem.ReadPointer(life + _hdrEntity) != address) { Status = "Life component does not point back at the player entity"; return null; }
+
+        var (healthCur, healthMax) = ReadVital(life + _lifeHealth);
+        var (manaCur, manaMax) = ReadVital(life + _lifeMana);
+        var (esCur, esMax) = ReadVital(life + _lifeEs);
+        if (healthMax is <= 0 or > 10_000_000) { Status = $"implausible max life ({healthMax}); Vital offsets stale?"; return null; }
+
+        var name = string.Empty;
+        var level = 0;
+        if (entity.TryGetComponent("Player", out var player))
+        {
+            name = _mem.ReadStdWString(player + _playerName, 64);
+            level = _mem.Read<byte>(player + _playerLevel);
+        }
+
+        Status = "ok";
+        return new EntityInfo(address, healthCur, healthMax, manaCur, manaMax, true, esCur, esMax, name, level);
+    }
+
+    private (int Current, int Total) ReadVital(nint vital) =>
+        (_mem.Read<int>(vital + _vitalCurrent), _mem.Read<int>(vital + _vitalTotal));
+}
