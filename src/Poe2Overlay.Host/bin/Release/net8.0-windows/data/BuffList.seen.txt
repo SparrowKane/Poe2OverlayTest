@@ -1,0 +1,4 @@
+flask_effect_life
+minimum_sprint_period
+post_dodge_roll_sprint
+sprint_heavy_stunnable
