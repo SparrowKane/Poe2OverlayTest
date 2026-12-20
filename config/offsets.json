@@ -57,6 +57,9 @@
     "Life": { "Health": "0x1B0", "Mana": "0x208", "EnergyShield": "0x248" },
     "Vital": { "Total": "0x2C", "Current": "0x30" },
     "Player": { "Name": "0x1B0", "Level": "0x20C" },
+    "Buffs": { "StatusEffects": "0x160" },
+    "StatusEffect": { "Definition": "0x08", "TotalTime": "0x18", "TimeLeft": "0x1C", "Charges": "0x40" },
+    "BuffDefinition": { "Name": "0x00", "BuffType": "0x67" },
 
     "Legacy_LifeObject": {
       "TagRva": "0x3A91EE0",

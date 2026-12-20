@@ -1,0 +1,15 @@
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\bin\Release\net8.0\BuffList.deps.json
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\bin\Release\net8.0\BuffList.dll
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\bin\Release\net8.0\BuffList.pdb
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\bin\Release\net8.0\Poe2Overlay.Core.dll
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\bin\Release\net8.0\Poe2Overlay.Core.pdb
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.csproj.AssemblyReference.cache
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.GeneratedMSBuildEditorConfig.editorconfig
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.AssemblyInfoInputs.cache
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.AssemblyInfo.cs
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.csproj.CoreCompileInputs.cache
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.csproj.Up2Date
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.dll
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\refint\BuffList.dll
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\BuffList.pdb
+I:\Claude Project\UploadForGithub\Poe2Overlay\plugins\BuffList\obj\Release\net8.0\ref\BuffList.dll
