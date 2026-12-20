@@ -1,0 +1,14 @@
+# name	type	duration	source	flaskSlot	stacks	sampleTotalSeconds	sampleStacks	sampleRawStage
+skill_cost_over_time	18	timed	Self	-1	single	0.4	1	0
+spear_sandstorm_allies	18	permanent	Self	-1	single	-	1	0
+number_of_times_stunned_in_past_duration_from_ot	18	timed	Self	-1	single	4	1	0
+flask_effect_life	4	timed	Self	0	single	3	1	0
+minimum_sprint_period	18	permanent	Unknown	-1	single	-	1	0
+post_dodge_roll_sprint	18	permanent	Unknown	-1	single	-	1	0
+sprint_heavy_stunnable	18	permanent	Unknown	-1	single	-	1	0
+flammability_ignite_chance_buildup	2	permanent	Unknown	-1	multi	-	100	0
+ignited	2	timed	Other	-1	single	5	1	0
+visual_burnt_death	18	permanent	Unknown	-1	single	-	1	0
+was_just_heavy_stunned	18	timed	Unknown	-1	single	0.2	1	0
+grace_period	18	timed	Unknown	-1	single	60	1	0
+flask_effect_mana	4	timed	Self	1	single	2	1	0

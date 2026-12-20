@@ -9,3 +9,8 @@ number_of_times_stunned_in_past_duration_from_ot
 flammability_ignite_chance_buildup
 grace_period
 minion_reserve_buff
+spear_sandstorm_allies
+ignited
+visual_burnt_death
+was_just_heavy_stunned
+flask_effect_mana
