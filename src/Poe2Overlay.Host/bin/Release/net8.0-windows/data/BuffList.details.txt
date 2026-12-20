@@ -12,3 +12,6 @@ visual_burnt_death	18	permanent	Unknown	-1	single	-	1	0
 was_just_heavy_stunned	18	timed	Unknown	-1	single	0.2	1	0
 grace_period	18	timed	Unknown	-1	single	60	1	0
 flask_effect_mana	4	timed	Self	1	single	2	1	0
+forged_in_flame	1	permanent	Self	-1	multi	-	4	0
+molten_forge_active	18	timed	Self	-1	single	10	1	0
+forged_in_flame	1	permanent	Self	-1	single	-	1	0
