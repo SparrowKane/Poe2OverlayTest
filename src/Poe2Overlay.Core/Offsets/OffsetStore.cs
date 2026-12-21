@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 
 namespace Poe2Overlay.Core.Offsets;
@@ -65,6 +66,27 @@ public sealed class OffsetStore
         var file = JsonSerializer.Deserialize<OffsetFile>(json, new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip })
                    ?? throw new InvalidDataException("offsets.json is empty or invalid.");
         return new OffsetStore(file);
+    }
+
+    /// <summary>
+    /// Records which game build the offsets were verified against by editing the "gameVersion" and "moduleSize" values in place.
+    /// The rest of the file (layout, notes, comments) is left exactly as it was, which re-serialising would not do.
+    /// </summary>
+    public static void Stamp(string path, string gameVersion, long moduleSize)
+    {
+        var text = File.ReadAllText(path);
+        var versionJson = JsonSerializer.Serialize(gameVersion);
+        var sizeJson = $"\"0x{moduleSize:X}\"";
+        text = ReplaceValue(text, "gameVersion", versionJson);
+        text = ReplaceValue(text, "moduleSize", sizeJson);
+        File.WriteAllText(path, text);
+    }
+
+    private static string ReplaceValue(string text, string key, string valueJson)
+    {
+        var regex = new Regex("(\"" + key + "\"\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+)");
+        if (!regex.IsMatch(text)) throw new InvalidDataException($"No \"{key}\" entry to update in offsets.json.");
+        return regex.Replace(text, m => m.Groups[1].Value + valueJson, 1);
     }
 
     public SignatureEntry? Signature(string name) => _file.Signatures.GetValueOrDefault(name);

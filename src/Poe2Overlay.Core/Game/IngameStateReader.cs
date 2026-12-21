@@ -130,9 +130,7 @@ public sealed class IngameStateReader
 
         var screen = _mem.GetWindowSize() ?? Vector2.Zero;
 
-        var matrix = default(Matrix4x4);
-        var worldData = _mem.ReadPointer(ingame + WorldDataAt);
-        if (worldData != 0) matrix = _mem.Read<Matrix4x4>(worldData + MatrixAt);
+        var matrix = ReadMatrix(ingame);
 
         // The panel pointers (ImportantUiElementsOffsets) are fields of the game-UI object that InGameState points to, not of
         // the InGameState object itself.
@@ -149,6 +147,13 @@ public sealed class IngameStateReader
         if (hovered != 0) hoveredId = _mem.Read<uint>(hovered + _entityId);
 
         return new IngameStateSnapshot(ingame, gameUi, matrix, screen, ui, hovered, hoveredId);
+    }
+
+    /// <summary>The camera matrix alone (two reads); all zeros when it cannot be read.</summary>
+    public Matrix4x4 ReadMatrix(nint ingame)
+    {
+        var worldData = _mem.ReadPointer(ingame + WorldDataAt);
+        return worldData == 0 ? default : _mem.Read<Matrix4x4>(worldData + MatrixAt);
     }
 
     private IReadOnlyDictionary<string, UiElementInfo> ReadUi(nint gameUi, Vector2 screen)

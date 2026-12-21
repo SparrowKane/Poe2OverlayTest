@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- A ported GameHelper2 plugin references the compatibility project (it brings Poe2Overlay.Core along). -->
+    <ProjectReference Include="..\..\src\Poe2Overlay.Compat.GameHelper2\Poe2Overlay.Compat.GameHelper2.csproj" />
+  </ItemGroup>
+  <!-- After building, copy the plugin into the host's plugins folder so it is picked up automatically. -->
+  <Target Name="CopyToHost" AfterTargets="Build">
+    <PropertyGroup>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\..\src\Poe2Overlay.Host\bin\$(Configuration)\$(Poe2Tfm)\plugins\</HostPluginDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(HostPluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HostPluginDir)" />
+  </Target>
+</Project>

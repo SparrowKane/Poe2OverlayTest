@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Numerics;
 using Poe2Overlay.Core.Api;
@@ -28,6 +29,17 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
 {
     public override string PluginName => "Monster overlay";
 
+    // Filled on the tick thread, drawn on the UI thread.
+    private readonly ConcurrentDictionary<Entity, byte> _monsters = new();
+
+    public override void EntityAdded(Entity entity)
+    {
+        if (entity.Kind == EntityKind.Monster) _monsters[entity] = 0;
+    }
+
+    public override void EntityRemoved(Entity entity) => _monsters.TryRemove(entity, out _);
+    public override void AreaChange(int areaChangeCount) => _monsters.Clear();
+
     public override void Render()
     {
         var player = GameController.Player;
@@ -36,9 +48,9 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
         var maxDistance = (float)Settings.MaxDistance.Value;
         float width = Settings.BarWidth.Value;
 
-        foreach (var monster in GameController.EntityList)
+        foreach (var monster in _monsters.Keys)
         {
-            if (monster.Kind != EntityKind.Monster || !monster.IsValid) continue;
+            if (!monster.IsValid) continue;
             if (monster.DistanceTo(player) > maxDistance) continue;
 
             var rarity = monster.Rarity;
@@ -49,7 +61,7 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
             var health = life.Health;
             if (health.Total <= 0 || health.Current <= 0) continue;
 
-            if (GameController.WorldToScreen(monster.Pos!.Value) is not { } p) continue;
+            if (GameController.WorldToScreen(monster.PosNum) is not { } p) continue;
             if (p.X < 0 || p.Y < 0 || p.X > screen.X || p.Y > screen.Y) continue;
 
             var colour = ColourFor(rarity);

@@ -6,6 +6,8 @@
   "PathFilter": "",
   "HideInvalid": true,
   "ShortPaths": true,
+  "UseRePoENames": true,
+  "ShowItemDropLevel": false,
   "ShowIds": false,
   "ShowMarkers": true,
   "UseGroundHeight": true,

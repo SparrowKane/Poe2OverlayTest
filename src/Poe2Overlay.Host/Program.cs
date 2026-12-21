@@ -42,6 +42,7 @@ reader.EnsureResolved();
 var tracker = new PlayerTracker(reader, Console.WriteLine);
 var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, Console.WriteLine);
 Poe2Overlay.Core.Entities.Components.StatNames.TryLoad(Path.Combine(dataDirectory, "stat_names.json"), Console.WriteLine);
+RePoEData.LoadFromDirectory(Path.Combine(dataDirectory, "repoe"), Console.WriteLine);
 var ctx = new PluginContext
 {
     Memory = memory,
@@ -78,12 +79,17 @@ void RunCommands()
         {
             switch (parts[0].ToLowerInvariant())
             {
+                case "stamp": StampCommand(parts); break;
                 case "base": Console.WriteLine($"Base 0x{game!.BaseAddress:X}, size 0x{game.ModuleSize:X}"); break;
                 case "state": StateCommand(); break;
                 case "player": PlayerCommand(); break;
                 case "buffs": BuffsCommand(); break;
                 case "ebuffs": EntityBuffsCommand(parts); break;
                 case "stats": StatsCommand(parts); break;
+                case "repoe": RepoeCommand(parts); break;
+                case "serverdata":
+                case "inventory": InventoryCommand(parts); break;
+                case "inspect": InspectCommand(parts); break;
                 case "entities": EntitiesCommand(parts); break;
                 case "heapscan": HeapScanCommand(); break;
                 case "unique": UniqueCommand(parts); break;
@@ -98,7 +104,8 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base\n" +
+    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors>\n" +
+    "           entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
 string Rva(nint address)
@@ -117,6 +124,10 @@ void StateCommand()
     var area = reader.ReadAreaSummary();
     if (area is null) { Console.WriteLine($"No area: {reader.Status}"); return; }
     Console.WriteLine($"Area instance: 0x{area.AreaInstance:X}   level {area.Level}   hash 0x{area.Hash:X}   area changes: {reader.AreaChangeCount}");
+    var worldArea = WorldAreaReader.ReadFromInGameState(memory, states.InGameState);
+    Console.WriteLine(worldArea is null
+        ? "WorldArea: unavailable (offset did not validate)"
+        : $"WorldArea: {worldArea.Name} ({worldArea.Id})   act {worldArea.Act}   town {worldArea.IsTown}   waypoint {worldArea.HasWaypoint}");
     var (awake, sleeping) = reader.ReadEntityCounts();
     Console.WriteLine($"Entities: {awake} awake, {sleeping} sleeping");
 }
@@ -179,6 +190,166 @@ void StatsCommand(string[] parts)
     }
 }
 
+void RepoeCommand(string[] parts)
+{
+    if (parts.Length >= 3 && parts[1].Equals("area", StringComparison.OrdinalIgnoreCase))
+    {
+        var id = parts[2];
+        Console.WriteLine(RePoEData.TryGetWorldArea(id, out var area)
+            ? $"{area.Name} ({area.Id})   act {area.Act}   lvl {area.AreaLevel}   town {area.IsTown}   waypoint {area.HasWaypoint}   tags [{string.Join(", ", area.Tags)}]"
+            : $"No RePoE world area found for '{id}'.");
+        return;
+    }
+
+    if (parts.Length >= 3 && parts[1].Equals("item", StringComparison.OrdinalIgnoreCase))
+    {
+        var id = parts[2];
+        Console.WriteLine(RePoEData.TryGetBaseItem(id, out var item)
+            ? $"{item.Name} ({item.Id})   class {item.ItemClass}   {item.InventoryWidth}x{item.InventoryHeight}   drop lvl {item.DropLevel}   tags [{string.Join(", ", item.Tags)}]"
+            : $"No RePoE base item found for '{id}'.");
+        return;
+    }
+
+    if (parts.Length >= 3 && parts[1].Equals("buff", StringComparison.OrdinalIgnoreCase))
+    {
+        var id = parts[2];
+        Console.WriteLine(RePoEData.TryGetBuff(id, out var buff)
+            ? $"{buff.Name} ({buff.Id})   category {buff.Category}   invisible {buff.Invisible}   removable {buff.Removable}   stats [{string.Join(", ", buff.Stats)}]\n  {buff.Description}"
+            : $"No RePoE buff found for '{id}'.");
+        return;
+    }
+
+    Console.WriteLine($"RePoE loaded: {RePoEData.WorldAreas.Count} world areas, {RePoEData.BaseItems.Count} base items, {RePoEData.Buffs.Count} buffs.");
+    if (RePoEData.WorldAreas.Count == 0 && RePoEData.BaseItems.Count == 0 && RePoEData.Buffs.Count == 0)
+        Console.WriteLine("Run scripts/update-repoe.ps1 to download RePoE PoE2 JSON files into data/repoe/.");
+}
+
+void InventoryCommand(string[] p)
+{
+    var sd = ServerDataReader.Read(memory!, reader!);
+    if (sd is null) { Console.WriteLine($"ServerData unavailable: {reader!.Status}"); return; }
+
+    Console.WriteLine($"ServerData: 0x{sd.Address:X}   PlayerServerData[0]: 0x{sd.PlayerServerDataAddress:X}   Inventories: {sd.Inventories.Count}");
+    int? filterId = p.Length > 1 && int.TryParse(p[1], out var id) ? id : null;
+
+    foreach (var inv in sd.Inventories)
+    {
+        if (filterId is not null && inv.InventoryId != filterId.Value) continue;
+        var invName = Enum.IsDefined(typeof(InventoryId), inv.InventoryId) ? $" ({(InventoryId)inv.InventoryId})" : "";
+        Console.WriteLine($"  Inv {inv.InventoryId,3}{invName}: 0x{inv.Address:X}  {inv.Columns}x{inv.Rows}  items={inv.Items.Count}  req={inv.ServerRequestCounter}");
+        if (filterId is null && inv.Items.Count == 0) continue;
+        foreach (var item in inv.Items)
+        {
+            var extra = "";
+            if (item.StackSize > 0) extra += $" stack={item.StackSize}";
+            if (item.Charges > 0 || item.ChargesPerUse > 0) extra += $" charges={item.Charges}/{item.ChargesPerUse}";
+            if (item.RePoE is not null) extra += $" [{item.RePoE.ItemClass}]";
+            var label = item.DisplayName.Length > 0 ? item.DisplayName : item.Path;
+            Console.WriteLine($"    ({item.SlotX},{item.SlotY})-({item.EndX},{item.EndY}) {label}{extra}");
+        }
+    }
+}
+
+void InspectCommand(string[] p)
+{
+    var mode = p.Length > 1 ? p[1].ToLowerInvariant() : "";
+    if (mode.Length == 0)
+    {
+        Console.WriteLine("Usage: inspect <worlditems|shrines|portals|actor|monoliths|doors>");
+        return;
+    }
+
+    var entities = controller!.EntityList;
+    switch (mode)
+    {
+        case "actor":
+        {
+            var player = controller.Player;
+            if (player is null) { Console.WriteLine("Local player not available."); return; }
+            var actor = player.GetComponent<Poe2Overlay.Core.Entities.Components.Actor>();
+            if (actor is null) { Console.WriteLine("Player has no Actor component."); return; }
+            var deployed = actor.DeployedEntities;
+            Console.WriteLine($"Actor 0x{actor.Address:X}: anim={actor.AnimationId}  skills={actor.ActiveSkillCount}  cooldowns={actor.CooldownCount}  deployed={deployed.Count}");
+            foreach (var d in deployed.Take(20))
+                Console.WriteLine($"  entity={d.EntityId} skill=0x{(uint)d.ActiveSkillsDatId:X8} type={d.DeployedObjectType} count={d.Counter}");
+            break;
+        }
+        case "worlditems":
+        {
+            var items = entities.Where(e => e.Kind == EntityKind.WorldItem || e.HasComponent<Poe2Overlay.Core.Entities.Components.WorldItem>()).ToList();
+            Console.WriteLine($"World items: {items.Count}");
+            foreach (var e in items.Take(40))
+            {
+                var wi = e.GetComponent<Poe2Overlay.Core.Entities.Components.WorldItem>();
+                var inner = wi?.ReadItemEntity(reader!);
+                if (inner is null)
+                {
+                    var raw = wi is not null && wi.ItemEntityAddress != 0 ? reader!.ReadEntity(wi.ItemEntityAddress) : null;
+                    var diag = raw is null ? "ReadEntity=null" : $"valid={raw.IsValid} comps={raw.Components.Count} path=\"{raw.Path}\"";
+                    Console.WriteLine($"  0x{e.Address:X} -> 0x{wi?.ItemEntityAddress ?? 0:X}  ({diag})  {e.Path}");
+                    continue;
+                }
+                var baseComp = inner.GetComponent<Poe2Overlay.Core.Entities.Components.Base>();
+                var stack = inner.GetComponent<Poe2Overlay.Core.Entities.Components.Stack>();
+                var renderItem = inner.GetComponent<Poe2Overlay.Core.Entities.Components.RenderItem>();
+                var name = baseComp?.DisplayName;
+                if (string.IsNullOrEmpty(name)) name = inner.Path;
+                var stackText = stack is { Size: > 0 } ? $" x{stack.Size}" : "";
+                var artText = renderItem is { ResourcePath.Length: > 0 } ? $" art={Path.GetFileName(renderItem.ResourcePath)}" : "";
+                Console.WriteLine($"  0x{e.Address:X} -> 0x{wi?.ItemEntityAddress ?? 0:X}  {name}{stackText}{artText}  [valid={inner.IsValid} comps={inner.Snapshot.Components.Count}]");
+            }
+            break;
+        }
+        case "shrines":
+        {
+            var shrines = entities.Where(e => e.Kind == EntityKind.Shrine || e.HasComponent<Poe2Overlay.Core.Entities.Components.Shrine>()).ToList();
+            Console.WriteLine($"Shrines: {shrines.Count}");
+            foreach (var e in shrines.Take(40))
+            {
+                var s = e.GetComponent<Poe2Overlay.Core.Entities.Components.Shrine>();
+                Console.WriteLine($"  0x{e.Address:X}  used={s?.IsUsed}  available={s?.IsAvailable}  {e.Path}");
+            }
+            break;
+        }
+        case "portals":
+        {
+            var portals = entities.Where(e => e.Kind is EntityKind.Portal or EntityKind.AreaTransition).ToList();
+            Console.WriteLine($"Portals / transitions: {portals.Count}");
+            foreach (var e in portals.Take(40))
+                Console.WriteLine($"  0x{e.Address:X}  [{e.Kind}]  {e.Path}");
+            break;
+        }
+        case "monoliths":
+        {
+            var list = entities.Where(e => e.HasComponent<Poe2Overlay.Core.Entities.Components.Monolith>()).ToList();
+            Console.WriteLine($"Monoliths: {list.Count}");
+            foreach (var e in list.Take(20))
+            {
+                var m = e.GetComponent<Poe2Overlay.Core.Entities.Components.Monolith>()!;
+                Console.WriteLine($"  0x{e.Address:X}  essences={m.EssenceCount}  [{string.Join(", ", m.EssenceNames)}]");
+            }
+            break;
+        }
+        case "doors":
+        {
+            var list = entities.Where(e =>
+                e.HasComponent<Poe2Overlay.Core.Entities.Components.TriggerableBlockage>() ||
+                e.HasComponent<Poe2Overlay.Core.Entities.Components.Transitionable>()).ToList();
+            Console.WriteLine($"Doors / transitionables: {list.Count}");
+            foreach (var e in list.Take(40))
+            {
+                var b = e.GetComponent<Poe2Overlay.Core.Entities.Components.TriggerableBlockage>();
+                var t = e.GetComponent<Poe2Overlay.Core.Entities.Components.Transitionable>();
+                Console.WriteLine($"  0x{e.Address:X}  closed={b?.IsClosed}  state={t?.Flag1}  {e.Path}");
+            }
+            break;
+        }
+        default:
+            Console.WriteLine("Usage: inspect <worlditems|shrines|portals|actor|monoliths|doors>");
+            break;
+    }
+}
+
 // Compares the running game's main module size with offsets.json. Only warns: nothing is blocked.
 void CheckGameBuild()
 {
@@ -190,12 +361,64 @@ void CheckGameBuild()
     if (!string.IsNullOrWhiteSpace(fileVersion)) Console.WriteLine($"Game executable file version: {fileVersion}");
 
     if (expected is null)
-        Console.WriteLine($"[build] offsets.json has no usable moduleSize yet. While the offsets are known to work, set \"moduleSize\": \"0x{running:X}\" there to turn on the patch check.");
+        Console.WriteLine("[build] offsets.json has no gameVersion/moduleSize yet. Once 'player' shows your character correctly, type 'stamp' to record this build and turn on the patch check.");
     else if (expected == running)
         Console.WriteLine($"[build] the game's module size matches offsets.json (0x{running:X}).");
     else
         Console.WriteLine($"[build] WARNING: the game's module size is 0x{running:X} but offsets.json was verified against 0x{expected:X}. " +
                           "The game has probably been patched, so offsets and signatures may be outdated. Plugins will still run.");
+}
+
+// stamp: records the running game's version and module size in offsets.json (project copy and the build copy), so the patch
+// check above works from then on. It refuses unless the local player can be read, i.e. the offsets are known to work on this build.
+void StampCommand(string[] p)
+{
+    if (!reader.EnsureResolved() || reader.ReadLocalPlayer() == 0)
+    {
+        Console.WriteLine($"Not stamped: the offsets must be reading your character first (run 'player'). Status: {reader.Status}");
+        return;
+    }
+
+    var version = p.Length > 1 ? string.Join(' ', p.Skip(1)) : DetectGameVersion();
+    var size = (long)game!.ModuleSize;
+
+    var targets = new List<string> { Path.Combine(baseDir, "config", "offsets.json") };
+    for (var dir = new DirectoryInfo(baseDir); dir is not null && targets.Count < 2; dir = dir.Parent)
+    {
+        var source = Path.Combine(dir.FullName, "config", "offsets.json");
+        if (Directory.Exists(Path.Combine(dir.FullName, "src")) && File.Exists(source)) targets.Add(source);
+    }
+
+    foreach (var path in targets.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
+    {
+        OffsetStore.Stamp(path, version, size);
+        Console.WriteLine($"Stamped {path}");
+    }
+    Console.WriteLine($"gameVersion = \"{version}\", moduleSize = 0x{size:X}. Takes effect the next time the Host starts.");
+    if (targets.Count < 2) Console.WriteLine("Project folder not found from here, so only the build copy was stamped; copy the two values into <project>/config/offsets.json yourself or the next build will overwrite them.");
+}
+
+// The executable's file version when it has a real one, otherwise the PE header's build timestamp (read from memory).
+string DetectGameVersion()
+{
+    try
+    {
+        var info = game!.MainModule.FileVersionInfo;
+        foreach (var candidate in new[] { info.ProductVersion, info.FileVersion })
+            if (!string.IsNullOrWhiteSpace(candidate) && candidate.Any(char.IsDigit) && candidate.Trim().Trim('0', '.', ',', ' ').Length > 0)
+                return candidate.Trim();
+    }
+    catch { /* fall through */ }
+
+    var dos = game!.ReadBytes(game.BaseAddress, 0x40);
+    if (dos is not null)
+    {
+        var pe = BitConverter.ToInt32(dos, 0x3C);
+        var header = game.ReadBytes(game.BaseAddress + pe, 12);
+        if (header is not null)
+            return "build-" + DateTimeOffset.FromUnixTimeSeconds(BitConverter.ToUInt32(header, 8)).UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+    }
+    return $"build-0x{game.ModuleSize:X}";
 }
 
 bool TryParseNumber(string s, out int value) =>
@@ -416,7 +639,7 @@ if (useGdi)
     var uiThread = new Thread(() =>
     {
         Application.EnableVisualStyles();
-        overlay = new OverlayWindow(game.GetWindowHandle, loader.Render);
+        overlay = new OverlayWindow(game.GetWindowHandle, loader.Render, () => menu.KeepPluginsOnTop);
         Application.Run(overlay);
     });
     uiThread.SetApartmentState(ApartmentState.STA);
@@ -425,7 +648,15 @@ if (useGdi)
 }
 else
 {
-    using var imguiOverlay = new ImGuiOverlay(game.GetWindowHandle, loader.Render, menu.Draw, () => menu.IsOpen);
+    using var imguiOverlay = new ImGuiOverlay(
+        game.GetWindowHandle,
+        loader.Render,
+        menu.Draw,
+        () => menu.IsOpen,
+        () => menu.OverlayFps,
+        () => menu.KeepGuiOnTop,
+        () => menu.KeepPluginsOnTop,
+        menu.PollHotkey);
     closeOverlay = imguiOverlay.Close;
     await imguiOverlay.Run();
 }

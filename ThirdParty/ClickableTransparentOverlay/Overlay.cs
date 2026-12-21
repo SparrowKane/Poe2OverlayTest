@@ -527,8 +527,6 @@
             var stopwatch = Stopwatch.StartNew();
             var currentTimeSec = 0f;
             var clearColor = new Color4(0.0f);
-            var delayMs = 0f;
-            var sleepTimeMs = 0;
             while (!token.IsCancellationRequested)
             {
                 currentTimeSec = stopwatch.ElapsedTicks / (float)Stopwatch.Frequency;
@@ -546,12 +544,20 @@
                 else if (this.FPSLimit > 0)
                 {
                     this.swapChain.Present(0, PresentFlags.None);
-                    delayMs = 1000f / this.FPSLimit;
-                    currentTimeSec = stopwatch.ElapsedTicks / (float)Stopwatch.Frequency;
-                    sleepTimeMs = (int)(delayMs - (currentTimeSec * 1000));
-                    if (sleepTimeMs > 0)
+                    var targetTicks = (long)(Stopwatch.Frequency / (double)this.FPSLimit);
+                    var remainingTicks = targetTicks - stopwatch.ElapsedTicks;
+                    if (remainingTicks > 0)
                     {
-                        Thread.Sleep(sleepTimeMs);
+                        var remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
+                        if (remainingMs > 2.0)
+                        {
+                            Thread.Sleep((int)(remainingMs - 1.5));
+                        }
+
+                        while (stopwatch.ElapsedTicks < targetTicks)
+                        {
+                            Thread.SpinWait(10);
+                        }
                     }
                 }
                 else

@@ -1,0 +1,10 @@
+{
+  "Enable": true,
+  "ShowAreaName": true,
+  "ShowEntityCount": true,
+  "ShowPlayerVitals": true,
+  "ShowBuffCount": true,
+  "X": 20,
+  "Y": 140,
+  "TextColor": 4294967295
+}

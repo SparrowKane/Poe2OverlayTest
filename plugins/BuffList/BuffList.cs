@@ -12,6 +12,8 @@ public sealed class BuffListSettings : ISettings
     [Menu("Show flasks")] public ToggleNode ShowFlasks { get; set; } = new(true);
     [Menu("Show timers", "Seconds left next to each effect")] public ToggleNode ShowTimers { get; set; } = new(true);
     [Menu("Show timer bars", "A thin bar under each timed effect")] public ToggleNode ShowTimerBars { get; set; } = new(true);
+    [Menu("Use RePoE names", "Use human-readable names from RePoE buffs.json when no friendlyName override is set")] public ToggleNode UseRePoENames { get; set; } = new(true);
+    [Menu("Color debuffs", "Tint effects marked as Debuff in RePoE buffs.json")] public ToggleNode ColorDebuffs { get; set; } = new(true);
     [Menu("Max lines")] public RangeNode<int> MaxLines { get; set; } = new(15, 1, 50);
     [Menu("Buff list X")] public RangeNode<int> X { get; set; } = new(260, 0, 3840);
     [Menu("Buff list Y")] public RangeNode<int> Y { get; set; } = new(20, 0, 2160);
@@ -80,10 +82,12 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     // All colors must be fully opaque (alpha FF).
     private const uint ColorTitle = 0xFFFFFFFF;
     private const uint ColorBuff = 0xFFE0E0E0;
+    private const uint ColorDebuff = 0xFFFF8080;
     private const uint ColorFlask = 0xFF80FF80;
     private const uint ColorMore = 0xFF909090;
     private const uint ColorBarBack = 0xFF303030;
     private const uint ColorBarBuff = 0xFFA0A0A0;
+    private const uint ColorBarDebuff = 0xFFD05050;
     private const uint ColorBarFlask = 0xFF50C050;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -420,10 +424,16 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
 
         foreach (var buff in snap.Visible.Take(maxLines))
         {
-            Graphics.DrawText(Describe(config, buff, elapsed), x, y, buff.IsFlask ? ColorFlask : ColorBuff);
+            var isDebuff = Settings.ColorDebuffs.Value && !buff.IsFlask &&
+                           RePoEData.TryGetBuff(buff.Name, out var repoeBuff) &&
+                           repoeBuff.Category.Equals("Debuff", StringComparison.OrdinalIgnoreCase);
+            var textColor = buff.IsFlask ? ColorFlask : isDebuff ? ColorDebuff : ColorBuff;
+            var barColor = buff.IsFlask ? ColorBarFlask : isDebuff ? ColorBarDebuff : ColorBarBuff;
+
+            Graphics.DrawText(Describe(config, buff, elapsed), x, y, textColor);
 
             if (showBars && TryGetBarFraction(buff, elapsed, out var fraction))
-                DrawBar(x, y + BarOffsetY, fraction, buff.IsFlask ? ColorBarFlask : ColorBarBuff);
+                DrawBar(x, y + BarOffsetY, fraction, barColor);
 
             y += rowHeight;
         }
@@ -453,7 +463,11 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
 
     private string Describe(Config config, BuffInfo buff, float elapsed)
     {
-        var label = config.Names.TryGetValue(buff.Name, out var friendly) ? friendly : buff.Name;
+        var label = config.Names.TryGetValue(buff.Name, out var friendly)
+            ? friendly
+            : Settings.UseRePoENames.Value && RePoEData.TryGetBuff(buff.Name, out var repoeBuff) && repoeBuff.Name.Length > 0
+                ? repoeBuff.Name
+                : buff.Name;
 
         var time = IsPermanent(buff.TimeLeft) || !Settings.ShowTimers.Value
             ? ""

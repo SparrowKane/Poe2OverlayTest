@@ -25,15 +25,32 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
     private readonly Action<IOverlayCanvas> _render;
     private readonly Action? _drawUi;
     private readonly Func<bool>? _uiOpen;
+    private readonly Func<int> _fpsLimit;
+    private readonly Func<bool> _keepGuiOnTop;
+    private readonly Func<bool> _keepPluginsOnTop;
+    private readonly Action? _pollHotkey;
     private ImDrawListPtr _drawList;
     private Point _lastPosition;
     private Size _lastSize;
 
     /// <param name="drawUi">Draws ImGui windows (the settings menu) after the plugins have drawn.</param>
     /// <param name="uiOpen">True while an ImGui window is open. Clicking it moves focus to this process, which must not hide the overlay.</param>
-    public ImGuiOverlay(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render, Action? drawUi = null, Func<bool>? uiOpen = null)
+    public ImGuiOverlay(
+        Func<IntPtr> gameWindow,
+        Action<IOverlayCanvas> render,
+        Action? drawUi = null,
+        Func<bool>? uiOpen = null,
+        Func<int>? fpsLimit = null,
+        Func<bool>? keepGuiOnTop = null,
+        Func<bool>? keepPluginsOnTop = null,
+        Action? pollHotkey = null)
         : base("Poe2Overlay", true, 1920, 1080)
     {
+        _fpsLimit = fpsLimit ?? (() => 120);
+        _keepGuiOnTop = keepGuiOnTop ?? (() => false);
+        _keepPluginsOnTop = keepPluginsOnTop ?? (() => false);
+        _pollHotkey = pollHotkey;
+        FPSLimit = _fpsLimit(); // the library's default is 60
         _gameWindow = gameWindow;
         _render = render;
         _drawUi = drawUi;
@@ -44,15 +61,28 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
     protected override void Render()
     {
         Input.BeginFrame();
+        var wanted = _fpsLimit();
+        // Each non-zero set requests a finer Windows timer, so release the old request (0) before making a new one.
+        if (wanted != FPSLimit) { FPSLimit = 0; FPSLimit = wanted; }
         var handle = _gameWindow();
         FollowGameWindow(handle);
 
+        var normalActive = IsGameForeground(handle) || (_uiOpen?.Invoke() == true && IsOwnProcessForeground());
+        var keepGui = _keepGuiOnTop();
+        var showPlugins = normalActive || _keepPluginsOnTop();
+        var showUi = normalActive || keepGui;
+
         // Drawing nothing leaves the window fully transparent, which is how the overlay hides while the game is in the background.
-        if (!IsGameForeground(handle) && !(_uiOpen?.Invoke() == true && IsOwnProcessForeground())) return;
+        if (!showPlugins && !showUi)
+        {
+            if (keepGui) _pollHotkey?.Invoke();
+            return;
+        }
 
         _drawList = ImGui.GetBackgroundDrawList();
-        _render(this);
-        _drawUi?.Invoke();
+        if (showPlugins) _render(this);
+        if (showUi) _drawUi?.Invoke();
+        else if (keepGui) _pollHotkey?.Invoke();
     }
 
     private void FollowGameWindow(IntPtr handle)

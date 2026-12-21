@@ -23,6 +23,10 @@ public sealed class EntityOverlaySettings : ISettings
     public ToggleNode HideInvalid { get; set; } = new(true);
     [Menu("Short paths", "Show only the last part of the path")]
     public ToggleNode ShortPaths { get; set; } = new(true);
+    [Menu("Use RePoE item names", "Show friendly names from RePoE base_items.json for matching entities")]
+    public ToggleNode UseRePoENames { get; set; } = new(true);
+    [Menu("Show item drop level", "Append RePoE drop level next to matched base item labels")]
+    public ToggleNode ShowItemDropLevel { get; set; } = new(false);
     [Menu("Show ids")]
     public ToggleNode ShowIds { get; set; } = new(false);
     [Menu("Draw markers", "A small dot at each entity's position")]
@@ -142,7 +146,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
         }
 
         var hovered = GameController.HoveredEntity;
-        var hoverText = hovered is not null ? Short(hovered.Path) : ingame.HoveredEntityAddress != 0 ? $"id {ingame.HoveredEntityId}" : "-";
+        var hoverText = hovered is not null ? FormatLabel(hovered, includeId: false) : ingame.HoveredEntityAddress != 0 ? $"id {ingame.HoveredEntityId}" : "-";
         Graphics.DrawText(
             $"Entities {entities.Count}   camera {(ingame.HasCamera ? "ok" : "none")}   screen {ingame.ScreenSize.X:0}x{ingame.ScreenSize.Y:0}   hover {hoverText}",
             origin, Color.White);
@@ -199,8 +203,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
             if (Project(ingame, entity) is not { } point) continue;
             if (point.X < 0 || point.Y < 0 || point.X > screen.X || point.Y > screen.Y) continue;
 
-            var text = Settings.ShortPaths.Value ? Short(entity.Path) : entity.Path;
-            if (Settings.ShowIds.Value) text += $"  #{entity.Id}";
+            var text = FormatLabel(entity, includeId: Settings.ShowIds.Value);
             _labels.Add(new Label(distance, point, text));
         }
 
@@ -221,7 +224,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
         var hovered = GameController.HoveredEntity;
         if (hovered is null || Project(ingame, hovered) is not { } point) return;
         Graphics.DrawFrame(point.X - 14, point.Y - 14, 28, 28, Settings.HoverColor.Argb, 2);
-        Graphics.DrawText(Short(hovered.Path), new Vector2(point.X + 18, point.Y - 8), Settings.HoverColor.Value);
+        Graphics.DrawText(FormatLabel(hovered, includeId: Settings.ShowIds.Value), new Vector2(point.X + 18, point.Y - 8), Settings.HoverColor.Value);
     }
 
     private Vector3? FindPlayerPosition(IReadOnlyList<EntitySnapshot> entities)
@@ -299,6 +302,24 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
         {
             GameController.Log($"[EntityOverlay] could not write diagnostics: {ex.Message}");
         }
+    }
+
+    private string FormatLabel(EntitySnapshot entity, bool includeId)
+    {
+        string text;
+        if (Settings.UseRePoENames.Value && RePoEData.TryGetBaseItem(entity.Path, out var item) && item.Name.Length > 0)
+        {
+            text = Settings.ShowItemDropLevel.Value && item.DropLevel > 0
+                ? $"{item.Name} (lvl {item.DropLevel})"
+                : item.Name;
+        }
+        else
+        {
+            text = Settings.ShortPaths.Value ? Short(entity.Path) : entity.Path;
+        }
+
+        if (includeId) text += $"  #{entity.Id}";
+        return text;
     }
 
     private static string Short(string path)

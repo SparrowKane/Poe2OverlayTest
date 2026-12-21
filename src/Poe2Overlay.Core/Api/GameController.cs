@@ -1,4 +1,5 @@
 using System.Numerics;
+using GameOffsets.Objects.UiElement;
 using Poe2Overlay.Core.Entities;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
@@ -19,12 +20,26 @@ public sealed class GameController
 
     private readonly Action<string> _log;
     private volatile AreaSummary? _area;
+    private volatile WorldAreaInfo? _worldArea;
+    private volatile ServerDataSnapshot? _serverData;
     private volatile IReadOnlyList<BuffInfo> _buffs = Array.Empty<BuffInfo>();
     private volatile IReadOnlyList<EntitySnapshot> _entities = Array.Empty<EntitySnapshot>();
-    private volatile bool _wantArea, _wantBuffs, _wantEntities;
+    private volatile bool _wantArea, _wantWorldArea, _wantServerData, _wantBuffs, _wantEntities;
     private IReadOnlyList<EntitySnapshot>? _wrappedFrom;
     private IReadOnlyList<Entity> _entityObjects = Array.Empty<Entity>();
     private readonly object _wrapLock = new();
+    private readonly EntityCache _cache;
+    private volatile TerrainData? _terrain;
+    private volatile bool _wantTerrain;
+    private volatile string _terrainStatus = "not read yet";
+    private (nint Area, uint Hash) _terrainArea;
+    private sealed record MapRead(long At, LargeMapView? View);
+    private volatile MapRead? _map;
+    private static readonly int ShiftAt = Layout.Off<MapUiElementOffset>(nameof(MapUiElementOffset.Shift), 0x350);
+    private static readonly int DefaultShiftAt = Layout.Off<MapUiElementOffset>(nameof(MapUiElementOffset.DefaultShift), 0x358);
+    private static readonly int ZoomAt = Layout.Off<MapUiElementOffset>(nameof(MapUiElementOffset.Zoom), 0x394);
+    private sealed record Camera(long At, IngameStateSnapshot State);
+    private volatile Camera? _camera;
     private readonly EntityListReader _entityReader;
     private readonly UiElementReader _uiReader;
     private readonly IngameStateReader _ingameReader;
@@ -47,6 +62,7 @@ public sealed class GameController
         DataDirectory = dataDirectory;
         _log = log;
         _entityReader = new EntityListReader(reader, memory);
+        _cache = new EntityCache(memory);
         _uiReader = new UiElementReader(memory);
         _ingameReader = new IngameStateReader(reader, memory, _uiReader, offsets);
     }
@@ -70,7 +86,42 @@ public sealed class GameController
     public int AreaChangeCount => Volatile.Read(ref _areaChangeCount);
 
     public AreaSummary? Area { get { _wantArea = true; return _area; } }
+    public WorldAreaInfo? WorldArea { get { _wantWorldArea = true; return _worldArea; } }
+    public ServerDataSnapshot? ServerData { get { _wantServerData = true; return _serverData; } }
     public IReadOnlyList<BuffInfo> Buffs { get { _wantBuffs = true; return _buffs; } }
+
+    /// <summary>The area's walkable grid; null while loading or when it could not be read (see <see cref="TerrainStatus"/>).</summary>
+    public TerrainData? Terrain { get { _wantTerrain = true; return _terrain; } }
+    public string TerrainStatus => _terrainStatus;
+
+    /// <summary>
+    /// The large map while it is open, otherwise null. Pan and zoom are re-read about once per frame; whether it is
+    /// open follows the UI snapshot (four times a second).
+    /// </summary>
+    public LargeMapView? LargeMap
+    {
+        get
+        {
+            if (IngameState is not { } state || !state.IsOpen(UiNames.LargeMap)) return null;
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            var read = _map;
+            if (read is null || IsStale(read.At)) _map = read = new MapRead(now, ReadLargeMap(state));
+            return read.View;
+        }
+    }
+
+    // Live values are shared by all plugins within one frame; 4 ms is under half a frame at 120 FPS.
+    private static bool IsStale(long readAt) => System.Diagnostics.Stopwatch.GetElapsedTime(readAt).TotalMilliseconds >= 4;
+
+    private LargeMapView? ReadLargeMap(IngameStateSnapshot state)
+    {
+        var element = state.Get(UiNames.LargeMap)!;
+        var shift = Memory.Read<Vector2>(element.Address + ShiftAt);
+        var defaultShift = Memory.Read<Vector2>(element.Address + DefaultShiftAt);
+        var zoom = Memory.Read<float>(element.Address + ZoomAt);
+        if (!(zoom is > 0.01f and < 20f) || !float.IsFinite(shift.X + shift.Y + defaultShift.X + defaultShift.Y)) return null;
+        return new LargeMapView(new Vector2(element.Rect.X, element.Rect.Y), shift, defaultShift, zoom, state.ScreenSize.Y);
+    }
 
     /// <summary>
     /// Awake entities in the current area (snapshot, refreshed about twice a second once something has asked for it).
@@ -80,7 +131,7 @@ public sealed class GameController
 
     /// <summary>
     /// ExileCore-style view of <see cref="Entities"/>: <see cref="Entity"/> objects with typed components
-    /// (<c>GetComponent&lt;Life&gt;()</c>). Rebuilt whenever the snapshot list refreshes; do not hold on to them across area changes.
+    /// (<c>GetComponent&lt;Life&gt;()</c>). A new list on each refresh, holding the same object for an entity that is still there.
     /// </summary>
     public IReadOnlyList<Entity> EntityList
     {
@@ -91,13 +142,16 @@ public sealed class GameController
             {
                 if (!ReferenceEquals(snapshots, _wrappedFrom))
                 {
-                    _entityObjects = snapshots.Select(s => new Entity(s, Memory)).ToList();
+                    _entityObjects = _cache.Apply(snapshots);
                     _wrappedFrom = snapshots;
                 }
                 return _entityObjects;
             }
         }
     }
+
+    /// <summary>The entities of one kind, like ExileCore's ValidEntitiesByType.</summary>
+    public IEnumerable<Entity> EntitiesOfKind(EntityKind kind) => EntityList.Where(e => e.Kind == kind && e.IsValid);
 
     /// <summary>The local player as an <see cref="Entity"/> (found in <see cref="EntityList"/> by address); null until both are available.</summary>
     public Entity? Player
@@ -128,7 +182,19 @@ public sealed class GameController
     public Vector2 ScreenSize => IngameState?.ScreenSize ?? Vector2.Zero;
 
     /// <summary>Projects a world position to overlay pixels using the game camera; null when it cannot be projected.</summary>
-    public Vector2? WorldToScreen(Vector3 world) => IngameState?.WorldToScreenPoint(world);
+    public Vector2? WorldToScreen(Vector3 world)
+    {
+        if (IngameState is not { } state) return null;
+        // The camera is re-read about once per frame so it keeps pace with the live entity positions.
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var camera = _camera;
+        if (camera is null || IsStale(camera.At))
+        {
+            var matrix = _ingameReader.ReadMatrix(state.Address);
+            _camera = camera = new Camera(now, matrix == default ? state : state with { WorldToScreen = matrix });
+        }
+        return camera.State.WorldToScreenPoint(world);
+    }
 
     /// <summary>The entity under the mouse cursor, looked up in <see cref="Entities"/> (so it can be null for a moment after it appears).</summary>
     public EntitySnapshot? HoveredEntity
@@ -146,10 +212,33 @@ public sealed class GameController
     /// <summary>Environment.TickCount64 when <see cref="Buffs"/> was last read; lets a plugin count timers down smoothly between reads.</summary>
     public long BuffsReadAt => Volatile.Read(ref _buffsReadAt);
 
+    // Copied once per area; a failed read (for example mid-load) is retried on the next slow tick.
+    private void UpdateTerrain()
+    {
+        var summary = Reader.ReadAreaSummary();
+        if (summary is null) { _terrain = null; _terrainStatus = "not in a game area"; return; }
+        var key = (summary.AreaInstance, summary.Hash);
+        if (_terrain is not null && key == _terrainArea) return;
+        _terrain = TerrainReader.Read(Memory, Reader, summary.AreaInstance, out var status);
+        _terrainArea = key;
+        _terrainStatus = status;
+    }
+
     /// <summary>Called by the Host once per tick, after the player tracker, before the plugins' Tick().</summary>
     public void Update()
     {
+        var previousArea = _areaChangeCount;
         try { Volatile.Write(ref _areaChangeCount, Reader.AreaChangeCount); } catch { /* keep the previous value */ }
+        if (previousArea != _areaChangeCount)
+        {
+            lock (_wrapLock) { _cache.Clear(); _wrappedFrom = null; _entityObjects = Array.Empty<Entity>(); }
+            _entities = Array.Empty<EntitySnapshot>();
+            _camera = null;
+            _terrain = null;
+            _worldArea = null;
+            _serverData = null;
+            _nextEntityRead = 0; // re-read now so plugins never see the old area's entities after AreaChange
+        }
 
         var now = Environment.TickCount64;
         if (_wantIngame)
@@ -177,6 +266,9 @@ public sealed class GameController
         try
         {
             if (_wantArea) _area = Reader.ReadAreaSummary();
+            if (_wantWorldArea && _worldArea is null) _worldArea = WorldAreaReader.Read(Memory, Reader);
+            if (_wantServerData) _serverData = ServerDataReader.Read(Memory, Reader);
+            if (_wantTerrain) UpdateTerrain();
             if (_wantBuffs)
             {
                 _buffs = Reader.ReadPlayerBuffs() ?? (IReadOnlyList<BuffInfo>)Array.Empty<BuffInfo>();

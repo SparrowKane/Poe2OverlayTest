@@ -1,6 +1,6 @@
 {
-  "gameVersion": "UNSET",
-  "moduleSize": "UNSET",
+  "gameVersion": "build-20261217-230806",
+  "moduleSize": "0x53E7000",
   "processNames": [ "PathOfExile", "PathOfExileSteam", "PathOfExile_x64", "PathOfExile_KG", "PathOfExileEGS" ],
   "signatures": {
     "GameStates": {

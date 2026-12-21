@@ -3,6 +3,8 @@
   "ShowFlasks": true,
   "ShowTimers": true,
   "ShowTimerBars": true,
+  "UseRePoENames": true,
+  "ColorDebuffs": true,
   "MaxLines": 15,
   "X": 260,
   "Y": 20

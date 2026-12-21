@@ -12,7 +12,11 @@ public interface ISettingNode
     object? ToJsonValue();
 }
 
-/// <summary>Every plugin settings class implements this (same shape as ExileCore's ISettings).</summary>
+/// <summary>
+/// Every plugin settings class implements this (same shape as ExileCore's ISettings). Not required by BaseSettingsPlugin:
+/// any settings class with a public ToggleNode property called Enable (this or a derived node type) works, which is what lets
+/// the ExileCore2 compatibility layer use its own ISettings.
+/// </summary>
 public interface ISettings
 {
     ToggleNode Enable { get; set; }
@@ -41,13 +45,13 @@ public abstract class SettingNode<T> : ISettingNode
     public virtual object? ToJsonValue() => _value;
 }
 
-public sealed class ToggleNode : SettingNode<bool>
+public class ToggleNode : SettingNode<bool>
 {
     public ToggleNode(bool value = false) : base(value) { }
     public static implicit operator bool(ToggleNode node) => node.Value;
 }
 
-public sealed class RangeNode<T> : SettingNode<T> where T : struct, IComparable<T>
+public class RangeNode<T> : SettingNode<T> where T : struct, IComparable<T>
 {
     public T Min { get; set; }
     public T Max { get; set; }
@@ -63,7 +67,7 @@ public sealed class RangeNode<T> : SettingNode<T> where T : struct, IComparable<
     public static implicit operator T(RangeNode<T> node) => node.Value;
 }
 
-public sealed class ColorNode : SettingNode<Color>
+public class ColorNode : SettingNode<Color>
 {
     public ColorNode(Color value) : base(value) { }
     /// <summary>0xAARRGGBB, the format <see cref="Graphics"/> and the canvas use.</summary>
@@ -77,7 +81,7 @@ public sealed class ColorNode : SettingNode<Color>
     public static implicit operator Color(ColorNode node) => node.Value;
 }
 
-public sealed class HotkeyNode : SettingNode<Keys>
+public class HotkeyNode : SettingNode<Keys>
 {
     public HotkeyNode(Keys value = Keys.None) : base(value) { }
     public bool IsDown() => Input.IsKeyDown(Value);
@@ -91,20 +95,20 @@ public sealed class HotkeyNode : SettingNode<Keys>
     }
 }
 
-public sealed class TextNode : SettingNode<string>
+public class TextNode : SettingNode<string>
 {
     public TextNode(string value = "") : base(value) { }
     public static implicit operator string(TextNode node) => node.Value;
 }
 
 /// <summary>A drop-down. Fill <see cref="Values"/> at runtime; <see cref="SettingNode{T}.Value"/> is the chosen entry.</summary>
-public sealed class ListNode : SettingNode<string>
+public class ListNode : SettingNode<string>
 {
     public List<string> Values { get; set; } = new();
     public ListNode(string value = "") : base(value) { }
 }
 
-public sealed class ButtonNode : ISettingNode
+public class ButtonNode : ISettingNode
 {
     public event Action? OnPressed;
     public void Press() => OnPressed?.Invoke();
@@ -115,9 +119,31 @@ public sealed class ButtonNode : ISettingNode
 
 /// <summary>Overrides the menu label and adds a tooltip: [Menu("Bar width", "Width in pixels")].</summary>
 [AttributeUsage(AttributeTargets.Property)]
-public sealed class MenuAttribute : Attribute
+public class MenuAttribute : Attribute
 {
     public string Name { get; }
     public string? Tooltip { get; }
     public MenuAttribute(string name, string? tooltip = null) { Name = name; Tooltip = tooltip; }
+}
+
+/// <summary>Marks a nested settings class (or property holding one) as a collapsible submenu in SettingsUi.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property)]
+public class SubmenuAttribute : Attribute
+{
+    public bool CollapsedByDefault { get; set; }
+    public string? EnableMethod { get; set; }
+}
+
+/// <summary>Shows a setting only when the named bool property, ToggleNode property, or parameterless bool method matches ComparisonValue.</summary>
+[AttributeUsage(AttributeTargets.Property)]
+public class ConditionalDisplayAttribute : Attribute
+{
+    public string ConditionMethodName { get; }
+    public bool ComparisonValue { get; }
+
+    public ConditionalDisplayAttribute(string conditionMethodName, bool comparisonValue = true)
+    {
+        ConditionMethodName = conditionMethodName;
+        ComparisonValue = comparisonValue;
+    }
 }

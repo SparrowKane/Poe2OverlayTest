@@ -153,9 +153,38 @@ public sealed class GameReader
         }
     }
 
+    private readonly Dictionary<string, nint> _statics = new();
+
+    /// <summary>Address found by a named signature (0 if not found); scanned once.</summary>
+    public nint StaticAddress(string name)
+    {
+        lock (_lock)
+        {
+            if (!_statics.TryGetValue(name, out var address)) _statics[name] = address = ResolveSignature(name);
+            return address;
+        }
+    }
+
+    // offsets.json wins; otherwise GH2's pattern of the same name from GameOffsets.
+    private SignatureEntry? FindSignature(string name)
+    {
+        if (_off.Signature(name) is { } own) return own;
+        foreach (var p in GameOffsets.StaticOffsetsPatterns.Patterns)
+        {
+            if (p.Name != name) continue;
+            return new SignatureEntry
+            {
+                Pattern = string.Join(' ', p.Data.Select((b, i) => p.Mask[i] ? b.ToString("X2") : "??")),
+                OperandOffset = p.BytesToSkip,
+                InstructionLength = p.BytesToSkip + 4,
+            };
+        }
+        return null;
+    }
+
     private nint ResolveSignature(string name)
     {
-        var sig = _off.Signature(name);
+        var sig = FindSignature(name);
         if (sig is null) { LogOnce(name, $"[sig] {name}: not defined in offsets.json"); return 0; }
         try
         {

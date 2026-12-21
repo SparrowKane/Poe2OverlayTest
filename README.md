@@ -23,12 +23,22 @@ UI maths against what you see in game.
 ## Entities and components (ExileCore-style)
 `GameController.EntityList` gives `Entity` objects (path, id, `Pos`, `Kind`, `Rarity`, `IsAlive`, `DistanceTo`) and
 `GameController.Player` is the local player as an `Entity`. Components are typed wrappers found with `GetComponent<T>()`
-(`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`); the class name is the
+(`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`,
+`WorldItem`, `Stack`, `Charges`, `Shrine`, `RenderItem`, `StateMachine`, `Actor`, `Transitionable`, `TriggerableBlockage`, `Monolith`); the class name is the
 game's component name, and values are read live through the GameOffsets structs, so fixing a struct fixes every plugin.
+`EntityKind` includes `Player`, `Monster`, `Npc`, `WorldItem`, `Chest`, `Terrain`, `Portal`, `Shrine`, and `AreaTransition`.
+`GameController.ServerData` gives a lazy snapshot of the local player's `ServerDataStructure` and `PlayerInventories` (including `Base`, RePoE metadata, `Stack`, and `Charges` for flasks).
+As in ExileCore, an `Entity` object lasts as long as the entity does, `Pos` is read live, and plugins can override
+`EntityAdded` / `EntityRemoved` (see `plugins/MonsterOverlay`). `AreaChange` runs first and should clear the plugin's collections.
+`GameController.Terrain` is the area's walkable grid (`IsWalkable(x, y)`); `plugins/TerrainOverlay` draws it around
+the character. Turn it off in the menu once you have checked it.
+`GameController.LargeMap` gives the open map's centre and grid-to-pixel scale; `plugins/MapOverlay` draws the walls
+and monsters on it. `TerrainData.HeightAt(x, y)` gives ground height.
 To add a component: write `public sealed class Foo : EntityComponent` in `Entities/Components.cs`. `plugins/MonsterOverlay` is the example.
 
-`Buffs.StatusEffects` lists an entity's effects (name, time left, charges, source id, flask slot); `HasBuff(name)` and `GetBuff(name)` are shortcuts.
-`Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`.
+`Buffs.StatusEffects` lists an entity's effects (name, time left, charges, source id, flask slot), enriched with RePoE display name/description/category when `data/repoe/buffs.json` is loaded; `HasBuff(name)` and `GetBuff(name)` are shortcuts.
+`Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`, `GetNamedStats`.
+`Base` exposes `RePoEItem` and `DisplayName` (live name with RePoE fallback).
 Keys are Stats.dat row indexes and the process has no names for them, so to look stats up by id put a JSON object such as
 `{"1234": "base_maximum_life"}` in `data/stat_names.json`; without it everything still works by number.
 
@@ -50,8 +60,33 @@ Derive from `BaseSettingsPlugin<TSettings>` (see `plugins/ApiDemo`). `TSettings`
 (`ToggleNode`, `RangeNode<T>`, `ColorNode`, `HotkeyNode`, `TextNode`, `ListNode`, `ButtonNode`). Override `Initialise`, `Tick` (tick thread),
 `Render` (UI thread, draw only), `AreaChange`, `DrawSettings`, `OnClose`. Use `GameController` for game data and `Graphics` for drawing; ImGui.NET
 is referenced by Core, so `ImGui.*` is available in plugins while `Graphics.SupportsImGui` is true. Settings live in `data/settings/<PluginName>.json`.
-Press **Insert** (configurable) in game to open the settings window; it is click-through the rest of the time. Plugins written against the
+Press **Insert** (configurable) in game to open the settings window (it includes the overlay FPS limit); it is click-through the rest of the time. Plugins written against the
 older `IPlugin` interface keep working unchanged.
+
+## Porting ExileCore2 plugins (compatibility layer)
+`src/Poe2Overlay.Compat.ExileCore2` provides the `ExileCore2.*` namespaces on top of Core, so an ExileCore2 plugin can be ported by pointing
+its project at this one (see `plugins/ExileCore2Demo`) instead of `ExileCore2.dll`. It is source compatible, not binary compatible.
+What exists so far: `ExileCore2.BaseSettingsPlugin<T>` (`OnLoad`, `Initialise`, `AreaChange(AreaInstance)`, `EntityAdded/EntityRemoved(Entity)`,
+`Tick`, `Render`, `DrawSettings`, `OnClose`, `LocalPlayer`, `LogMessage`, `LogError`, `DirectoryFullName`, `ConfigDirectory`), `ExileCore2.GameController`
+(`Game`, `IngameState`, `Data`, `Camera`, `EntityListWrapper`, `Area`, `Player`, `WorldToScreen`, `Core`), `ExileCore2.Shared.Interfaces.ISettings`,
+the setting nodes in `ExileCore2.Shared.Nodes` (`ToggleNode`, `RangeNode<T>`, `ColorNode`, `HotkeyNode`, `TextNode`, `ListNode`, `ButtonNode`),
+attributes in `ExileCore2.Shared.Attributes` (`MenuAttribute`, `SubmenuAttribute`, `ConditionalDisplayAttribute` — all handled at runtime by `SettingsUi` and `SettingsStore`), `MonsterRarity` in `ExileCore2.Shared.Enums`,
+`AreaInstance` / `Entity` (with `GetComponent<T>()`, `TryGetComponent<T>()`, `HasComponent<T>()`, and `Rarity`) in `ExileCore2.PoEMemory.MemoryObjects`,
+and typed component wrappers in `ExileCore2.PoEMemory.Components` (`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`, `WorldItem`, `Stack`, `Charges`, `Shrine`, `RenderItem`, `StateMachine`, `Actor`, `Transitionable`, `TriggerableBlockage`, `Monolith`).
+Thin shims for `ExileCore2.Graphics`, `ExileCore2.Input`, and live UI tree reading via `ExileCore2.PoEMemory.Element` (`IngameUi.GetElement(name)`) are also included.
+`AreaInstance.Area` (`Id`, `Name`, `Act`, `AreaLevel`, `IsTown`, `HasWaypoint`, `IsPeaceful`, `Tags`) is read defensively from `WorldAreas.dat` via `WorldAreaReader` and enriched from `RePoEData` when loaded; if the patch offsets do not validate, `IsKnown` stays false.
+`AreaInstance.Area.Id` / `Name` are empty and `IsPeaceful` is false until WorldAreas.dat is read.
+Any settings class works with Core's base class if it has a public `ToggleNode Enable` property, so `ISettings` is no longer required there.
+
+## Porting GameHelper2 plugins (compatibility layer)
+`src/Poe2Overlay.Compat.GameHelper2` provides a source-compatibility layer for MordWraith/Gordin GameHelper2 plugins on top of Core:
+`GameHelper.Plugin.IPSettings`, `GameHelper.Plugin.PCore<TSettings>` (`OnEnable`, `OnDisable`, `DrawUI`, `DrawSettings`, `DllDirectory`, `Core`),
+and `GameHelper.RemoteObjects` (`GameHelperCore` with `GetLocalPlayerLife`/`GetLocalPlayerBuffs`/`GetLocalPlayerStats`/`GetLocalPlayerNamedStats`/`GetLocalPlayerActor`/`GetLocalPlayerPlayer` and RePoE lookups, `GameStates`, `InGameStateObject` with `HoveredEntity`/`IsUiOpen`/`GameUi` (`ImportantUiElements` + live `UiElement`), `AreaInstance` with `CurrentAreaName`/`CurrentAreaId`/`IsTown`/`AreaTags`/`ValidEntities`/`ServerData`/`PlayerInventories`/`GetInventory`, `WorldData`).
+See `plugins/GameHelper2Demo` for a minimal template.
+
+## RePoE PoE2 static data
+Run `scripts/update-repoe.ps1` to download `world_areas.json`, `base_items.json`, and `buffs.json` from `https://repoe-fork.github.io/poe2/` into `data/repoe/`.
+The Host loads whichever files exist at startup via `RePoEData` (no network calls at runtime). Use `repoe`, `repoe area <id>`, `repoe item <metadataId>`, or `repoe buff <id>` in the console to inspect loaded entries.
 
 ## Plugin data folder
 Plugin settings and logs (for example `BuffList.json`) live in `data/` at the project root, not in the build output, so rebuilding
@@ -64,16 +99,21 @@ build folder), it falls back to a `data` folder next to the executable.
     player                local player entity, its components, and vitals
     ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
     stats [max]           player stat key/value pairs
+    serverdata            local player ServerData, inventories, and items (with RePoE, stack, charges)
+    inventory [id]        same as serverdata, optionally filtered to one inventory id
+    inspect <mode>        live component checks: worlditems | shrines | portals | actor | monoliths | doors
+    repoe [area|item|buff <id>]  inspect loaded offline RePoE PoE2 data
     entities [max]        awake entities with metadata path and component count
     heapscan              legacy heap scan for Life component objects
     unique [hexaddr]      field diff between one heapscan hit and the others
     read <hexaddr> <type> typed reads (int, uint, long, float, ptr, str16, str8)
     base                  module base and size
+    stamp [version]       record the running game's version and module size in offsets.json (only works once the player reads correctly)
 
 ## After a game patch
 1. Run `state`. If it says the signature is outdated, update the pattern in `signatures.GameStates` and re-run.
 2. Run `player`. The status line names the first failing hop; fix that struct in `offsets.json`.
-3. Set `gameVersion` once everything reads correctly.
+3. Once everything reads correctly, type `stamp`. It writes `gameVersion` and `moduleSize` into both `config/offsets.json` and the build copy, and the Host then warns at startup when the game's module size no longer matches (a likely patch). Restart the Host to pick the values up.
 
 ## What you must supply
 The values in `config/offsets.json` come from observing a live client (debugger or ReClass) and from published

@@ -2,14 +2,20 @@
   <Folder Name="/plugins/">
     <Project Path="plugins/ApiDemo/ApiDemo.csproj" />
     <Project Path="plugins/BuffList/BuffList.csproj" />
+    <Project Path="plugins/ExileCore2Demo/ExileCore2Demo.csproj" />
+    <Project Path="plugins/GameHelper2Demo/GameHelper2Demo.csproj" />
     <Project Path="plugins/EntityBuffLog/EntityBuffLog.csproj" />
     <Project Path="plugins/EntityOverlay/EntityOverlay.csproj" />
+    <Project Path="plugins/MapOverlay/MapOverlay.csproj" />
     <Project Path="plugins/MonsterOverlay/MonsterOverlay.csproj" />
     <Project Path="plugins/SamplePlugin/SamplePlugin.csproj" />
+    <Project Path="plugins/TerrainOverlay/TerrainOverlay.csproj" />
     <Project Path="plugins/XpBar/XpBar.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/GameOffsets/GameOffsets.csproj" />
+    <Project Path="src/Poe2Overlay.Compat.ExileCore2/Poe2Overlay.Compat.ExileCore2.csproj" />
+    <Project Path="src/Poe2Overlay.Compat.GameHelper2/Poe2Overlay.Compat.GameHelper2.csproj" />
     <Project Path="src/Poe2Overlay.Core/Poe2Overlay.Core.csproj" />
     <Project Path="src/Poe2Overlay.Host/Poe2Overlay.Host.csproj" />
   </Folder>

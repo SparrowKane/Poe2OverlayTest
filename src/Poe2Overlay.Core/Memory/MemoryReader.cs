@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Poe2Overlay.Core.Memory;
@@ -22,6 +23,9 @@ public sealed class MemoryReader
     /// <summary>True when the address lies inside the game's main module (code and read-only data such as vtables).</summary>
     public bool IsInMainModule(nint address) => address >= _game.BaseAddress && address < _game.BaseAddress + _game.ModuleSize;
 
+    /// <summary>A raw block of any size, or null if it cannot all be read.</summary>
+    public byte[]? ReadBytes(nint address, int length) => length > 0 ? _game.ReadBytes(address, length) : null;
+
     public nint ReadPointer(nint address) => (nint)Read<long>(address);
 
     /// <summary>Follow a pointer chain: base -> [base+o1] -> [..+o2] ... Returns 0 if any link is null.</summary>
@@ -41,10 +45,12 @@ public sealed class MemoryReader
         if (count <= 0 || count > 1_000_000) return Array.Empty<T>();
         var bytes = _game.ReadBytes(address, count * Unsafe.SizeOf<T>());
         if (bytes is null) return Array.Empty<T>();
-        var result = new T[count];
-        Buffer.BlockCopy(bytes, 0, result, 0, bytes.Length);
-        return result;
+        return FromBytes<T>(bytes);
     }
+
+    // Not Buffer.BlockCopy: that only accepts primitive element types and throws for structs.
+    internal static T[] FromBytes<T>(byte[] bytes) where T : unmanaged =>
+        MemoryMarshal.Cast<byte, T>(bytes).ToArray();
 
     /// <summary>
     /// Reads a [begin, end) pointer pair as a contiguous array of fixed-size elements.

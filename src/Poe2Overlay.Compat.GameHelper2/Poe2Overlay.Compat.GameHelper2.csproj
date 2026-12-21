@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Source-compatibility layer for plugins written for GameHelper2 (MordWraith / Gordin forks):
+    GameHelper.* namespaces and PCore<TSettings> backed by Poe2Overlay.Core.
+    It is source compatible, not binary compatible.
+  -->
+  <PropertyGroup>
+    <RootNamespace>GameHelper</RootNamespace>
+    <AssemblyName>Poe2Overlay.Compat.GameHelper2</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Poe2Overlay.Core\Poe2Overlay.Core.csproj" />
+  </ItemGroup>
+  <!-- Ported plugins find this assembly next to them in the host's plugins folder. -->
+  <Target Name="CopyToHost" AfterTargets="Build">
+    <PropertyGroup>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\Poe2Overlay.Host\bin\$(Configuration)\$(Poe2Tfm)\plugins\</HostPluginDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(HostPluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HostPluginDir)" />
+  </Target>
+</Project>

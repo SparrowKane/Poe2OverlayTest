@@ -1,3 +1,6 @@
 {
-  "MenuKey": "Insert"
+  "MenuKey": "Insert",
+  "OverlayFps": 120,
+  "KeepGuiOnTop": true,
+  "KeepPluginsOnTop": true
 }

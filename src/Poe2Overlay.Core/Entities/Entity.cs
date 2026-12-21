@@ -6,31 +6,41 @@ using Poe2Overlay.Core.Memory;
 namespace Poe2Overlay.Core.Entities;
 
 /// <summary>Rough classification of an entity. Derived from the metadata path and component set, so treat it as a heuristic.</summary>
-public enum EntityKind { Other, Player, Monster, Npc, WorldItem, Chest, Terrain }
+public enum EntityKind { Other, Player, Monster, Npc, WorldItem, Chest, Terrain, Portal, Shrine, AreaTransition }
 
 /// <summary>Monster/item rarity (same numbering as ExileCore's MonsterRarity).</summary>
 public enum Rarity { Normal = 0, Magic = 1, Rare = 2, Unique = 3 }
 
 /// <summary>
 /// ExileCore-style entity: identity from an <see cref="EntitySnapshot"/> plus typed, lazily created components
-/// (<c>entity.GetComponent&lt;Life&gt;()</c>). The entity itself is immutable; components read game memory when you
-/// ask them for a value, and fail soft (zero / empty) if the game has freed the entity in the meantime. A new
-/// <see cref="Entity"/> is built each time <c>GameController</c> refreshes its entity list, so do not keep one across
-/// area changes. Reading is safe from any thread, but prefer Tick over Render for anything that is not trivial.
+/// (<c>entity.GetComponent&lt;Life&gt;()</c>). Identity never changes; components read game memory when you
+/// ask them for a value, and fail soft (zero / empty) if the game has freed the entity in the meantime. As in
+/// ExileCore, the same object is kept for as long as the entity stays in the list (see <see cref="EntityCache"/>), so
+/// plugins may hold on to it until EntityRemoved or an area change. Reading is safe from any thread, but prefer Tick over Render for anything that is not trivial.
 /// </summary>
 public sealed class Entity
 {
     private readonly MemoryReader _memory;
     private readonly ConcurrentDictionary<Type, EntityComponent?> _components = new();
+    private volatile EntitySnapshot _snapshot;
 
     public Entity(EntitySnapshot snapshot, MemoryReader memory)
     {
-        Snapshot = snapshot;
+        _snapshot = snapshot;
         _memory = memory;
         Kind = Classify(snapshot);
     }
 
-    public EntitySnapshot Snapshot { get; }
+    public EntitySnapshot Snapshot => _snapshot;
+
+    internal void Refresh(EntitySnapshot snapshot)
+    {
+        var old = _snapshot.Components;
+        var same = old.Count == snapshot.Components.Count &&
+                   old.All(c => snapshot.Components.TryGetValue(c.Key, out var a) && a == c.Value);
+        _snapshot = snapshot;
+        if (!same) _components.Clear();
+    }
     public nint Address => Snapshot.Address;
     public uint Id => Snapshot.Id;
     public string Path => Snapshot.Path;
@@ -38,8 +48,17 @@ public sealed class Entity
     public EntityKind Kind { get; }
 
     /// <summary>World position from the Render component (Z is health-bar height); null when the entity has none.</summary>
-    public Vector3? Pos => Snapshot.Position;
-    public Vector3? GroundPos => Snapshot.GroundPosition;
+    public Vector3? Pos => GetComponent<Render>() is { } render && render.Pos is var live && live != Vector3.Zero
+        ? live   // read now, so labels follow moving entities
+        : Snapshot.Position;
+    public Vector3? GroundPos => Pos is { } p
+        ? new Vector3(p.X, p.Y, GetComponent<Render>()?.TerrainHeight ?? Snapshot.TerrainHeight)
+        : null;
+
+    // ExileCore names for the same things, to reduce edits when porting.
+    public string Metadata => Path;
+    public Vector3 PosNum => Pos ?? Vector3.Zero;
+    public Vector2 GridPosNum => GetComponent<Positioned>()?.GridPos ?? Vector2.Zero;
 
     public bool HasComponent<T>() where T : EntityComponent, new() => Snapshot.Has(EntityComponent.NameOf<T>());
 
@@ -86,6 +105,13 @@ public sealed class Entity
         if (p.StartsWith("Metadata/Monsters/", StringComparison.Ordinal)) return EntityKind.Monster;
         if (p.StartsWith("Metadata/NPC/", StringComparison.Ordinal)) return EntityKind.Npc;
         if (p.StartsWith("Metadata/MiscellaneousObjects/WorldItem", StringComparison.Ordinal)) return EntityKind.WorldItem;
+        if (s.Has("WorldItem")) return EntityKind.WorldItem;
+        if (s.Has("Shrine")) return EntityKind.Shrine;
+        if (p.StartsWith("Metadata/MiscellaneousObjects/MultiplexPortal", StringComparison.Ordinal)
+            || p.StartsWith("Metadata/MiscellaneousObjects/Portal", StringComparison.Ordinal)
+            || s.Has("Portal")) return EntityKind.Portal;
+        if (p.StartsWith("Metadata/MiscellaneousObjects/AreaTransition", StringComparison.Ordinal)
+            || s.Has("AreaTransition")) return EntityKind.AreaTransition;
         if (s.Has("Chest")) return EntityKind.Chest;
         if (p.StartsWith("Metadata/Terrain/", StringComparison.Ordinal)) return EntityKind.Terrain;
         return EntityKind.Other;

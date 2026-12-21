@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Source-compatibility layer for plugins written for ExileCore2: the same namespaces and type names (ExileCore2.*), backed by
+    Poe2Overlay.Core. A ported plugin references this project instead of ExileCore2.dll and, ideally, only needs a few edits.
+    It is not binary compatible: plugins built against the real ExileCore2.dll cannot load against it.
+  -->
+  <PropertyGroup>
+    <RootNamespace>ExileCore2</RootNamespace>
+    <AssemblyName>Poe2Overlay.Compat.ExileCore2</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Poe2Overlay.Core\Poe2Overlay.Core.csproj" />
+  </ItemGroup>
+  <!-- Ported plugins find this assembly next to them in the host's plugins folder. -->
+  <Target Name="CopyToHost" AfterTargets="Build">
+    <PropertyGroup>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\Poe2Overlay.Host\bin\$(Configuration)\$(Poe2Tfm)\plugins\</HostPluginDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(HostPluginDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HostPluginDir)" />
+  </Target>
+</Project>

@@ -18,6 +18,7 @@ public sealed class OverlayWindow : Form, IOverlayCanvas
 
     private readonly Func<IntPtr> _gameWindow;
     private readonly Action<IOverlayCanvas> _render;
+    private readonly Func<bool> _keepPluginsOnTop;
     private Graphics? _g;
     private bool _gameFocused; // overlay is drawn only while the game is the foreground window
     private readonly Font _font = new("Segoe UI", 10f);
@@ -29,10 +30,11 @@ public sealed class OverlayWindow : Form, IOverlayCanvas
     private readonly Dictionary<(uint Color, float Width), Pen> _pens = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
 
-    public OverlayWindow(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render)
+    public OverlayWindow(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render, Func<bool>? keepPluginsOnTop = null)
     {
         _gameWindow = gameWindow;
         _render = render;
+        _keepPluginsOnTop = keepPluginsOnTop ?? (() => false);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -47,7 +49,7 @@ public sealed class OverlayWindow : Form, IOverlayCanvas
 
             // Repaint every frame while the game has focus, and once more when focus changes so the overlay is
             // either drawn or cleared. While the game is in the background nothing is repainted at all.
-            var focused = IsGameForeground(handle);
+            var focused = IsGameForeground(handle) || _keepPluginsOnTop();
             if (focused || focused != _gameFocused)
             {
                 _gameFocused = focused;

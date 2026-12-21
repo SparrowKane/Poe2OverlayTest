@@ -3,6 +3,7 @@ using System.Text.Json;
 using GameOffsets.Natives;
 using GameOffsets.Objects.Components;
 using GameOffsets.Objects.FilesStructures;
+using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
 
 namespace Poe2Overlay.Core.Entities.Components;
@@ -19,6 +20,15 @@ public sealed record StatusEffect(
     private static bool IsNoTimer(float seconds) => float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds <= 0f || seconds > 100000f;
     /// <summary>Stack count as plugins usually want it: charges when set, otherwise one.</summary>
     public int Stacks => Charges > 0 ? Charges : 1;
+
+    /// <summary>Offline RePoE metadata for this buff, if <c>data/repoe/buffs.json</c> is loaded.</summary>
+    public RePoEBuff? RePoE => RePoEData.TryGetBuff(Name, out var b) ? b : null;
+
+    /// <summary>Human-readable buff name from RePoE when available, otherwise the internal <see cref="Name"/>.</summary>
+    public string DisplayName => RePoE is { Name.Length: > 0 } b ? b.Name : Name;
+
+    public string Description => RePoE?.Description ?? string.Empty;
+    public string Category => RePoE?.Category ?? string.Empty;
 }
 
 /// <summary>
@@ -154,6 +164,20 @@ public sealed class Stats : EntityComponent
 
     /// <summary>Combined value by stat id; 0 when absent or when no <see cref="StatNames"/> file is loaded.</summary>
     public int GetValue(string statId) => StatNames.TryKeyOf(statId, out var key) ? GetValue(key) : 0;
+
+    /// <summary>
+    /// Combined stats mapped to their string ids via <see cref="StatNames"/>. Keys without a name in
+    /// <c>stat_names.json</c> are omitted.
+    /// </summary>
+    public IReadOnlyDictionary<string, int> GetNamedStats()
+    {
+        var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (StatNames.Count == 0) return result;
+        foreach (var (key, value) in AllStats)
+            if (StatNames.NameOf(key) is { Length: > 0 } name)
+                result[name] = value;
+        return result;
+    }
 
     private Dictionary<int, int> ReadList(int pointerOffset)
     {
