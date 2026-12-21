@@ -1,9 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Same version as ClickableTransparentOverlay, so the Host, Core and every plugin share one ImGui.NET. -->
+    <PackageReference Include="ImGui.NET" Version="1.91.6.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- GH2's typed offset structs (Gordin/GameHelper2). Patterns and per-patch overrides stay in config/offsets.json. -->
+    <ProjectReference Include="..\GameOffsets\GameOffsets.csproj" />
+  </ItemGroup>
 </Project>

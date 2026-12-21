@@ -1,4 +1,5 @@
 using System.Numerics;
+using Poe2Overlay.Core.Api;
 using Poe2Overlay.Core.Entities;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
@@ -15,6 +16,9 @@ public sealed class PluginContext
     public required GameReader Game { get; init; }
     public required string DataDirectory { get; init; }
     public required Action<string> Log { get; init; }
+
+    /// <summary>ExileCore-style facade. Not required, so contexts built by older Hosts still compile; BaseSettingsPlugin needs it.</summary>
+    public GameController? Controller { get; init; }
 }
 
 /// <summary>Collects draw commands; the Host decides how to render them.</summary>
@@ -29,6 +33,12 @@ public interface IOverlayCanvas
     /// the GDI fallback window uses this rough estimate, the ImGui overlay measures for real.
     /// </summary>
     Vector2 MeasureText(string text) => new(text.Length * 7f, 16f);
+
+    /// <summary>Size of the overlay in pixels. Default interface member, like MeasureText.</summary>
+    Vector2 ScreenSize => new(1920f, 1080f);
+
+    /// <summary>True when ImGui.* calls made during Render() are drawn (the ImGui overlay; false for the GDI window).</summary>
+    bool SupportsImGui => false;
 }
 
 public interface IPlugin

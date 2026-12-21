@@ -1,0 +1,9 @@
+{
+  "Enable": true,
+  "ShowFlasks": true,
+  "ShowTimers": true,
+  "ShowTimerBars": true,
+  "MaxLines": 15,
+  "X": 260,
+  "Y": 20
+}

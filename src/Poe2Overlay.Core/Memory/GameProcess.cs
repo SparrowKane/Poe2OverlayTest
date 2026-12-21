@@ -74,6 +74,19 @@ public sealed class GameProcess : IDisposable
         return _window;
     }
 
+    /// <summary>
+    /// Size of the game window in pixels, measured the same way the Host sizes the overlay (window rectangle), so
+    /// UI and world-to-screen results line up with what is drawn. Null while there is no window.
+    /// </summary>
+    public (int Width, int Height)? GetWindowSize()
+    {
+        var handle = GetWindowHandle();
+        if (handle == IntPtr.Zero || !NativeMethods.GetWindowRect(handle, out var r)) return null;
+        var w = r.Right - r.Left;
+        var h = r.Bottom - r.Top;
+        return w > 0 && h > 0 ? (w, h) : null;
+    }
+
     public bool IsAlive => !Process.HasExited;
 
     public bool TryRead(nint address, Span<byte> destination)

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Poe2Overlay.Core.Api;
 using Poe2Overlay.Core.Entities;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
@@ -39,6 +40,7 @@ catch (KeyNotFoundException ex)
 reader.EnsureResolved();
 
 var tracker = new PlayerTracker(reader, Console.WriteLine);
+var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, Console.WriteLine);
 var ctx = new PluginContext
 {
     Memory = memory,
@@ -47,10 +49,12 @@ var ctx = new PluginContext
     Game = reader,
     DataDirectory = dataDirectory,
     Log = Console.WriteLine,
+    Controller = controller,
 };
 
 var loader = new PluginLoader();
 loader.LoadFrom(Path.Combine(baseDir, "plugins"), ctx);
+var menu = new OverlayMenu(() => loader.Plugins, dataDirectory, Console.WriteLine);
 
 var lastEntities = new List<EntityInfo>();
 var snapshot = new List<(string Label, nint Address, byte[] Data)>(); // used by the snap / diff commands
@@ -357,7 +361,7 @@ Action closeOverlay = () => { };
 
 var tickThread = new Thread(() =>
 {
-    while (game.IsAlive) { tracker.Update(); loader.Tick(); Thread.Sleep(50); }
+    while (game.IsAlive) { tracker.Update(); controller.Update(); loader.Tick(); Thread.Sleep(50); }
 
     // The game closed: shut the overlay down on its own thread.
     closeOverlay();
@@ -386,8 +390,9 @@ if (useGdi)
 }
 else
 {
-    using var imguiOverlay = new ImGuiOverlay(game.GetWindowHandle, loader.Render);
+    using var imguiOverlay = new ImGuiOverlay(game.GetWindowHandle, loader.Render, menu.Draw, () => menu.IsOpen);
     closeOverlay = imguiOverlay.Close;
     await imguiOverlay.Run();
 }
+menu.SaveAll();
 loader.ShutdownAll();

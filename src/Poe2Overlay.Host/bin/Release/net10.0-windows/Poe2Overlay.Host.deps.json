@@ -217,7 +217,19 @@
           }
         }
       },
+      "GameOffsets/1.0.0": {
+        "runtime": {
+          "GameOffsets.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
       "Poe2Overlay.Core/1.0.0": {
+        "dependencies": {
+          "GameOffsets": "1.0.0",
+          "ImGui.NET": "1.91.6.1"
+        },
         "runtime": {
           "Poe2Overlay.Core.dll": {
             "assemblyVersion": "1.0.0.0",
@@ -311,6 +323,11 @@
       "hashPath": "vortice.mathematics.1.7.8.nupkg.sha512"
     },
     "ClickableTransparentOverlay/11.1.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "GameOffsets/1.0.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

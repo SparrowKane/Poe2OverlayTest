@@ -260,9 +260,23 @@
           "bin/placeholder/ClickableTransparentOverlay.dll": {}
         }
       },
+      "GameOffsets/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v10.0",
+        "compile": {
+          "bin/placeholder/GameOffsets.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/GameOffsets.dll": {}
+        }
+      },
       "Poe2Overlay.Core/1.0.0": {
         "type": "project",
-        "framework": ".NETCoreApp,Version=v8.0",
+        "framework": ".NETCoreApp,Version=v10.0",
+        "dependencies": {
+          "GameOffsets": "1.0.0",
+          "ImGui.NET": "1.91.6.1"
+        },
         "compile": {
           "bin/placeholder/Poe2Overlay.Core.dll": {}
         },
@@ -615,6 +629,11 @@
       "type": "project",
       "path": "../../ThirdParty/ClickableTransparentOverlay/ClickableTransparentOverlay.csproj",
       "msbuildProject": "../../ThirdParty/ClickableTransparentOverlay/ClickableTransparentOverlay.csproj"
+    },
+    "GameOffsets/1.0.0": {
+      "type": "project",
+      "path": "../GameOffsets/GameOffsets.csproj",
+      "msbuildProject": "../GameOffsets/GameOffsets.csproj"
     },
     "Poe2Overlay.Core/1.0.0": {
       "type": "project",

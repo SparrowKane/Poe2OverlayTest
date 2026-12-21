@@ -6,10 +6,11 @@ namespace Poe2Overlay.Core.Entities;
 /// <summary>
 /// Life/mana of one entity. A mana value of -1 means no mana component was found.
 /// InUse is true when the slot looks live (as opposed to an empty pooled slot).
+/// Experience is the character's total experience (0 when the offset is not set).
 /// </summary>
 public sealed record EntityInfo(
     nint Address, int LifeCurrent, int LifeMax, int ManaCurrent, int ManaMax, bool InUse,
-    int EsCurrent = 0, int EsMax = 0, string Name = "", int Level = 0);
+    int EsCurrent = 0, int EsMax = 0, string Name = "", int Level = 0, uint Experience = 0);
 
 /// <summary>
 /// DEBUG TOOL (heap scan). The objects it finds are Life components (not entities); the entity is the pointer at

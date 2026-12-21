@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using ClickableTransparentOverlay;
 using ImGuiNET;
+using Poe2Overlay.Core.Api;
 using Poe2Overlay.Core.Plugins;
 
 namespace Poe2Overlay.Host;
@@ -22,28 +23,36 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
 
     private readonly Func<IntPtr> _gameWindow;
     private readonly Action<IOverlayCanvas> _render;
+    private readonly Action? _drawUi;
+    private readonly Func<bool>? _uiOpen;
     private ImDrawListPtr _drawList;
     private Point _lastPosition;
     private Size _lastSize;
 
-    public ImGuiOverlay(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render)
+    /// <param name="drawUi">Draws ImGui windows (the settings menu) after the plugins have drawn.</param>
+    /// <param name="uiOpen">True while an ImGui window is open. Clicking it moves focus to this process, which must not hide the overlay.</param>
+    public ImGuiOverlay(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render, Action? drawUi = null, Func<bool>? uiOpen = null)
         : base("Poe2Overlay", true, 1920, 1080)
     {
         _gameWindow = gameWindow;
         _render = render;
+        _drawUi = drawUi;
+        _uiOpen = uiOpen;
     }
 
     /// <summary>Called by the library once per frame, on its render thread.</summary>
     protected override void Render()
     {
+        Input.BeginFrame();
         var handle = _gameWindow();
         FollowGameWindow(handle);
 
         // Drawing nothing leaves the window fully transparent, which is how the overlay hides while the game is in the background.
-        if (!IsGameForeground(handle)) return;
+        if (!IsGameForeground(handle) && !(_uiOpen?.Invoke() == true && IsOwnProcessForeground())) return;
 
         _drawList = ImGui.GetBackgroundDrawList();
         _render(this);
+        _drawUi?.Invoke();
     }
 
     private void FollowGameWindow(IntPtr handle)
@@ -56,6 +65,15 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
         // Only touch the window when the game window actually moved or resized.
         if (position != _lastPosition) { Position = position; _lastPosition = position; }
         if (size != _lastSize) { Size = size; _lastSize = size; }
+    }
+
+    /// <summary>True while a window of this process has focus, which happens after the menu is clicked.</summary>
+    private static bool IsOwnProcessForeground()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(foreground, out var pid);
+        return pid == (uint)Environment.ProcessId;
     }
 
     /// <summary>True while the game's window (or another window of the game's process) is the foreground window.</summary>
@@ -92,4 +110,6 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
         _drawList.AddLine(new Vector2(x1, y1), new Vector2(x2, y2), ToImGuiColor(colorArgb), thickness);
 
     public Vector2 MeasureText(string text) => ImGui.CalcTextSize(text);
+    public Vector2 ScreenSize => ImGui.GetIO().DisplaySize;
+    public bool SupportsImGui => true;
 }

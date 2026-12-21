@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -14,6 +15,12 @@ public sealed class MemoryReader
         Span<byte> buf = stackalloc byte[Unsafe.SizeOf<T>()];
         return _game.TryRead(address, buf) ? Unsafe.ReadUnaligned<T>(ref buf[0]) : default;
     }
+
+    /// <summary>Game window size in pixels (see <see cref="GameProcess.GetWindowSize"/>), or null while there is no window.</summary>
+    public Vector2? GetWindowSize() => _game.GetWindowSize() is { } size ? new Vector2(size.Width, size.Height) : null;
+
+    /// <summary>True when the address lies inside the game's main module (code and read-only data such as vtables).</summary>
+    public bool IsInMainModule(nint address) => address >= _game.BaseAddress && address < _game.BaseAddress + _game.ModuleSize;
 
     public nint ReadPointer(nint address) => (nint)Read<long>(address);
 

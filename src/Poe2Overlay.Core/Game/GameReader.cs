@@ -56,6 +56,7 @@ public sealed class GameReader
     private readonly int _hdrEntity;
     private readonly int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
     private readonly int _playerName, _playerLevel;
+    private readonly int? _playerExperience; // optional: older offsets.json files do not have it
     private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _effSource, _effStage, _effFlaskSlot, _defName, _defType;
     private const byte FlaskBuffType = 4;
     private const int MaxComponents = 1024; // more than this in an entity's component list means a stale offset
@@ -114,6 +115,7 @@ public sealed class GameReader
         _vitalCurrent = off.Offset("Vital", "Current");
         _playerName = off.Offset("Player", "Name");
         _playerLevel = off.Offset("Player", "Level");
+        _playerExperience = off.TryOffset("Player", "Experience");
 
         _buffsList = off.Offset("Buffs", "StatusEffects");
         _effDef = off.Offset("StatusEffect", "Definition");
@@ -363,14 +365,16 @@ public sealed class GameReader
 
         var name = string.Empty;
         var level = 0;
+        uint experience = 0;
         if (entity.TryGetComponent("Player", out var player))
         {
             name = _mem.ReadStdWString(player + _playerName, 64);
             level = _mem.Read<byte>(player + _playerLevel);
+            if (_playerExperience is { } xp) experience = _mem.Read<uint>(player + xp);
         }
 
         Status = "ok";
-        return new EntityInfo(address, healthCur, healthMax, manaCur, manaMax, true, esCur, esMax, name, level);
+        return new EntityInfo(address, healthCur, healthMax, manaCur, manaMax, true, esCur, esMax, name, level, experience);
     }
 
     // ---- buffs -----------------------------------------------------------------------------------------------

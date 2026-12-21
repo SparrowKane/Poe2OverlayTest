@@ -87,4 +87,11 @@ public sealed class OffsetStore
     }
 
     public int Offset(string structName, string field) => (int)Value(structName, field);
+
+    /// <summary>Like <see cref="Offset"/>, but returns null when the field is not in offsets.json (for optional features).</summary>
+    public int? TryOffset(string structName, string field)
+    {
+        try { return Offset(structName, field); }
+        catch (KeyNotFoundException) { return null; }
+    }
 }

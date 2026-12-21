@@ -4,13 +4,21 @@ Read-only, from-scratch overlay framework for Path of Exile 2.
 
 Design rules: the process handle is opened with PROCESS_VM_READ only, and the overlay is click-through and never takes focus.
 
-The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored in `ThirdParty/`, Apache-2.0). Run the Host with `--gdi` to use the older GDI window instead. The Host targets .NET 10 (`net10.0-windows`); the Core library and plugins still target .NET 8.
+The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored in `ThirdParty/`, Apache-2.0). Run the Host with `--gdi` to use the older GDI window instead. Everything (Host, Core, GameOffsets and plugins) targets .NET 10 (`net10.0-windows`).
 
 ## Build
-    dotnet new sln -n Poe2Overlay
-    dotnet sln add src/Poe2Overlay.Core src/Poe2Overlay.Host plugins/SamplePlugin plugins/BuffList
-    dotnet build -c Release
+    dotnet build Poe2Overlay.slnx -c Release
 Copy the built SamplePlugin.dll into the Host output's `plugins/` folder. The game must run in windowed or borderless mode for the overlay to show.
+
+## GameOffsets (GH2 structs)
+`src/GameOffsets` is the typed offset library from Gordin/GameHelper2 (`[FieldOffset]` structs, patterns, helpers such as `EntityFilter`).
+Core references it and reads structs through `MemoryReader.Read<T>`; `EntityListReader` is the first user. Signatures and per-patch
+overrides remain in `config/offsets.json`, so existing code keeps working while more readers move onto the typed structs.
+`GameController.Entities` is a snapshot list of awake entities (path, id, world/ground position, component addresses).
+`GameController.IngameState` is a snapshot of the camera, the known UI panels (`UiNames`) and the hovered entity, with
+`WorldToScreen(Vector3)` and `HoveredEntity` as shortcuts; `GameController.Ui` reads any UI element or its children on demand.
+The `EntityOverlay` plugin is the demo for all of this: entity labels, hovered entity, and UI debug frames to check the camera and
+UI maths against what you see in game.
 
 ## How it finds your character
 No memory scanning at runtime. Each tick `GameReader` follows the game's own pointers:
@@ -24,6 +32,14 @@ Every hop is validated (for example the Life component must point back at the en
 which hop failed, so a stale offset after a patch gives a clear message instead of wrong numbers.
 All game-specific numbers live in `config/offsets.json`; after a patch you edit the JSON, not the source.
 MSVC container layouts that are not game-specific (std::wstring) live in code.
+
+## Writing a plugin (ExileCore-style API)
+Derive from `BaseSettingsPlugin<TSettings>` (see `plugins/ApiDemo`). `TSettings` implements `ISettings` and declares setting nodes
+(`ToggleNode`, `RangeNode<T>`, `ColorNode`, `HotkeyNode`, `TextNode`, `ListNode`, `ButtonNode`). Override `Initialise`, `Tick` (tick thread),
+`Render` (UI thread, draw only), `AreaChange`, `DrawSettings`, `OnClose`. Use `GameController` for game data and `Graphics` for drawing; ImGui.NET
+is referenced by Core, so `ImGui.*` is available in plugins while `Graphics.SupportsImGui` is true. Settings live in `data/settings/<PluginName>.json`.
+Press **Insert** (configurable) in game to open the settings window; it is click-through the rest of the time. Plugins written against the
+older `IPlugin` interface keep working unchanged.
 
 ## Plugin data folder
 Plugin settings and logs (for example `BuffList.json`) live in `data/` at the project root, not in the build output, so rebuilding
