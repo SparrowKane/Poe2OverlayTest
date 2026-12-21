@@ -11,10 +11,16 @@ namespace Poe2Overlay.Core.Entities.Components;
 /// <summary>One buff/debuff/flask effect on an entity, as stored in the game (not merged by name).</summary>
 public sealed record StatusEffect(
     string Name, float TimeLeft, float TotalTime, int Charges, uint SourceEntityId, uint RawStage,
-    byte BuffType, short FlaskSlot, short Effectiveness)
+    byte BuffType, short FlaskSlot, short Effectiveness,
+    string LiveDisplayName = "", string LiveDescription = "",
+    bool Invisible = false, bool Removable = false, bool CancelOnDeath = false, int BuffLimit = 0, bool IsRecovery = false)
 {
-    /// <summary>BuffType 4 is a flask effect (the other values seen, 1, 2 and 18, are not fully mapped yet).</summary>
-    public bool IsFlask => BuffType == 4;
+    /// <summary>Classified effect kind from the live-verified <c>BuffType</c> byte (see <see cref="BuffKind"/>).</summary>
+    public BuffKind Kind => Enum.IsDefined(typeof(BuffKind), BuffType) ? (BuffKind)BuffType : BuffKind.Unknown;
+    public bool IsBuff => Kind == BuffKind.Buff;
+    public bool IsDebuff => Kind == BuffKind.Debuff;
+    public bool IsFlask => Kind == BuffKind.Flask;
+    public bool IsInternal => Kind == BuffKind.Internal;
     /// <summary>No countdown: the game stores permanent effects with a zero, NaN, infinite or enormous duration (same rule as BuffList).</summary>
     public bool IsPermanent => IsNoTimer(TotalTime) || IsNoTimer(TimeLeft);
     private static bool IsNoTimer(float seconds) => float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds <= 0f || seconds > 100000f;
@@ -24,10 +30,15 @@ public sealed record StatusEffect(
     /// <summary>Offline RePoE metadata for this buff, if <c>data/repoe/buffs.json</c> is loaded.</summary>
     public RePoEBuff? RePoE => RePoEData.TryGetBuff(Name, out var b) ? b : null;
 
-    /// <summary>Human-readable buff name from RePoE when available, otherwise the internal <see cref="Name"/>.</summary>
-    public string DisplayName => RePoE is { Name.Length: > 0 } b ? b.Name : Name;
+    /// <summary>Human-readable buff name: live BuffDefinitions.Name, then RePoE, then internal <see cref="Name"/>.</summary>
+    public string DisplayName => LiveDisplayName.Length > 0
+        ? LiveDisplayName
+        : (RePoE is { Name.Length: > 0 } b ? b.Name : Name);
 
-    public string Description => RePoE?.Description ?? string.Empty;
+    public string Description => LiveDescription.Length > 0
+        ? LiveDescription
+        : (RePoE?.Description ?? string.Empty);
+
     public string Category => RePoE?.Category ?? string.Empty;
 }
 
@@ -39,33 +50,47 @@ public sealed class Buffs : EntityComponent
 {
     private const int MaxEffects = 256; // more than this means the list offset is stale
 
+    private sealed record CachedBuffDef(
+        string Name, byte Type, string DisplayName, string Description,
+        bool Invisible, bool Removable, bool CancelOnDeath, int BuffLimit, bool IsRecovery);
+
     private static readonly int ListAt = OffsetOf<BuffsOffsets>(nameof(BuffsOffsets.StatusEffectPtr));
     private static readonly int DefNameAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Name));
     private static readonly int DefTypeAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.BuffType));
-    private static readonly ConcurrentDictionary<nint, (string Name, byte Type)> DefinitionCache = new();
+    private static readonly int DefDescAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Description));
+    private static readonly int DefDisplayAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.DisplayName));
+    private static readonly int DefInvisibleAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Invisible));
+    private static readonly int DefRemovableAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Removable));
+    private static readonly int DefCancelOnDeathAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.CancelOnDeath));
+    private static readonly int DefLimitAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.BuffLimit));
+    private static readonly int DefRecoveryAt = OffsetOf<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.IsRecovery));
+    private static readonly ConcurrentDictionary<nint, CachedBuffDef> DefinitionCache = new();
+    private readonly TimedCache<IReadOnlyList<StatusEffect>> _effectsCache = new();
 
-    public IReadOnlyList<StatusEffect> StatusEffects
+    public IReadOnlyList<StatusEffect> StatusEffects => _effectsCache.GetOrAdd(ReadStatusEffects);
+
+    private IReadOnlyList<StatusEffect> ReadStatusEffects()
     {
-        get
+        var effects = Memory.ReadStdVector<nint>(Address + ListAt, MaxEffects);
+        if (effects.Length == 0 || effects.Length > MaxEffects) return Array.Empty<StatusEffect>();
+
+        var result = new List<StatusEffect>(effects.Length);
+        foreach (var effect in effects)
         {
-            var effects = Memory.ReadStdVector<nint>(Address + ListAt, MaxEffects);
-            if (effects.Length == 0 || effects.Length > MaxEffects) return Array.Empty<StatusEffect>();
+            if (effect == 0) continue;
+            var raw = Memory.Read<StatusEffectStruct>(effect);
+            if (raw.BuffDefinationPtr == 0) continue;
+            var def = Definition(raw.BuffDefinationPtr);
+            if (def.Name.Length == 0) continue;
 
-            var result = new List<StatusEffect>(effects.Length);
-            foreach (var effect in effects)
-            {
-                if (effect == 0) continue;
-                var raw = Memory.Read<StatusEffectStruct>(effect);
-                if (raw.BuffDefinationPtr == 0) continue;
-                var (name, type) = Definition(raw.BuffDefinationPtr);
-                if (name.Length == 0) continue;
-
-                var slot = type == 4 && raw.FlaskSlot is >= 0 and < 5 ? raw.FlaskSlot : (short)-1;
-                result.Add(new StatusEffect(name, raw.TimeLeft, raw.TotalTime, raw.Charges, raw.SourceEntityId,
-                    raw.RawStage, type, slot, raw.Effectiveness));
-            }
-            return result;
+            var slot = def.Type == (byte)BuffKind.Flask && raw.FlaskSlot is >= 0 and < 5 ? raw.FlaskSlot : (short)-1;
+            result.Add(new StatusEffect(
+                def.Name, raw.TimeLeft, raw.TotalTime, raw.Charges, raw.SourceEntityId,
+                raw.RawStage, def.Type, slot, raw.Effectiveness,
+                def.DisplayName, def.Description, def.Invisible, def.Removable,
+                def.CancelOnDeath, def.BuffLimit, def.IsRecovery));
         }
+        return result;
     }
 
     /// <summary>First effect with that internal name (case-insensitive), or null.</summary>
@@ -74,7 +99,7 @@ public sealed class Buffs : EntityComponent
 
     public bool HasBuff(string name) => GetBuff(name) is not null;
 
-    private (string Name, byte Type) Definition(nint definition)
+    private CachedBuffDef Definition(nint definition)
     {
         if (DefinitionCache.TryGetValue(definition, out var cached)) return cached;
         if (DefinitionCache.Count > 2048) DefinitionCache.Clear();
@@ -82,8 +107,25 @@ public sealed class Buffs : EntityComponent
         var name = Memory.ReadUtf16(Memory.ReadPointer(definition + DefNameAt), 64);
         if (name.Any(char.IsControl)) name = string.Empty; // garbage: not a real name
         var type = Memory.Read<byte>(definition + DefTypeAt);
-        if (name.Length > 0) DefinitionCache[definition] = (name, type);
-        return (name, type);
+
+        var displayPtr = Memory.ReadPointer(definition + DefDisplayAt);
+        var displayName = displayPtr != 0 ? Memory.ReadUtf16(displayPtr, 96) : string.Empty;
+        if (displayName.Any(char.IsControl)) displayName = string.Empty;
+
+        var descPtr = Memory.ReadPointer(definition + DefDescAt);
+        var description = descPtr != 0 ? Memory.ReadUtf16(descPtr, 256) : string.Empty;
+        if (description.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'))) description = string.Empty;
+
+        var invisible = Memory.Read<bool>(definition + DefInvisibleAt);
+        var removable = Memory.Read<bool>(definition + DefRemovableAt);
+        var cancelOnDeath = Memory.Read<bool>(definition + DefCancelOnDeathAt);
+        var buffLimit = Memory.Read<int>(definition + DefLimitAt);
+        if (buffLimit is < 0 or > 10000) buffLimit = 0;
+        var isRecovery = Memory.Read<bool>(definition + DefRecoveryAt);
+
+        var entry = new CachedBuffDef(name, type, displayName, description, invisible, removable, cancelOnDeath, buffLimit, isRecovery);
+        if (name.Length > 0) DefinitionCache[definition] = entry;
+        return entry;
     }
 }
 
@@ -139,19 +181,18 @@ public sealed class Stats : EntityComponent
     private static readonly int ShapeshiftAt = OffsetOf<StatsOffsets>(nameof(StatsOffsets.ShapeshiftFormsRowPtr));
     private static readonly int VectorAt = OffsetOf<StatsStructInternal>(nameof(StatsStructInternal.Stats));
 
+    private readonly TimedCache<IReadOnlyDictionary<int, int>> _allStatsCache = new();
+
     public IReadOnlyDictionary<int, int> StatsChangedByItems => ReadList(ByItemsAt);
     public IReadOnlyDictionary<int, int> StatsChangedByBuffsAndActions => ReadList(ByBuffsAt);
 
-    /// <summary>Both lists added together per key.</summary>
-    public IReadOnlyDictionary<int, int> AllStats
+    /// <summary>Both lists added together per key (cached for ~4 ms per component).</summary>
+    public IReadOnlyDictionary<int, int> AllStats => _allStatsCache.GetOrAdd(() =>
     {
-        get
-        {
-            var all = new Dictionary<int, int>(ReadList(ByItemsAt));
-            foreach (var (k, v) in ReadList(ByBuffsAt)) all[k] = all.GetValueOrDefault(k) + v;
-            return all;
-        }
-    }
+        var all = new Dictionary<int, int>(ReadList(ByItemsAt));
+        foreach (var (k, v) in ReadList(ByBuffsAt)) all[k] = all.GetValueOrDefault(k) + v;
+        return all;
+    });
 
     /// <summary>0 or 1: which weapon set is active.</summary>
     public int CurrentWeaponIndex => Read<int>(WeaponAt);

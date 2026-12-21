@@ -29,6 +29,8 @@ public sealed record UiElementInfo(
 /// Reads UI elements with GH2's <see cref="UiElementBaseOffset"/> struct. The game lays UI out for a fixed base resolution
 /// (2560x1600) and scales it to the window, so the rectangle is the element's unscaled position and size times the scale
 /// selected by its ScaleIndex (1 = width ratio, 2 = height ratio, otherwise width and height ratios separately).
+/// Live-verified on PoE2 (1920x1080): Auto ScaleIndex aligns fullscreen panels (scaleIdx=3 -> 1920x1080),
+/// MiniMap/Chat (scaleIdx=2), and LargeMap center (960, 540).
 /// Read-only; safe to call from any thread, but each element costs a handful of reads.
 /// </summary>
 public sealed class UiElementReader
@@ -89,6 +91,43 @@ public sealed class UiElementReader
     {
         var children = ReadChildren(address);
         return index >= 0 && index < children.Count ? Read(children[index]) : null;
+    }
+
+    /// <summary>Follows a sequence of child indices from <paramref name="rootAddress"/> and reads the target element.</summary>
+    public UiElementInfo? ReadChildByPath(nint rootAddress, params int[] indices)
+    {
+        var current = rootAddress;
+        foreach (var idx in indices)
+        {
+            var children = ReadChildren(current);
+            if (idx < 0 || idx >= children.Count) return null;
+            current = children[idx];
+            if (current == 0) return null;
+        }
+        return Read(current);
+    }
+
+    /// <summary>Breadth-first search for the first descendant whose <see cref="UiElementInfo.StringId"/> matches.</summary>
+    public UiElementInfo? FindChildByStringId(nint rootAddress, string stringId, int maxDepth = 4)
+    {
+        if (rootAddress == 0 || string.IsNullOrEmpty(stringId) || maxDepth < 0) return null;
+        var queue = new Queue<(nint Address, int Depth)>();
+        queue.Enqueue((rootAddress, 0));
+        var visited = new HashSet<nint> { rootAddress };
+
+        while (queue.Count > 0)
+        {
+            var (addr, depth) = queue.Dequeue();
+            var info = Read(addr);
+            if (info is null) continue;
+            if (info.StringId.Equals(stringId, StringComparison.OrdinalIgnoreCase)) return info;
+            if (depth >= maxDepth) continue;
+            foreach (var child in ReadChildren(addr))
+                if (child != 0 && visited.Add(child))
+                    queue.Enqueue((child, depth + 1));
+        }
+
+        return null;
     }
 
     // Position accumulates up the parent chain; visibility is "me and every ancestor".

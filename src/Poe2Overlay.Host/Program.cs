@@ -57,6 +57,7 @@ var ctx = new PluginContext
 var loader = new PluginLoader();
 loader.LoadFrom(Path.Combine(baseDir, "plugins"), ctx);
 var menu = new OverlayMenu(() => loader.Plugins, dataDirectory, Console.WriteLine);
+CrashSave.Install(menu.SaveAll);
 
 var lastEntities = new List<EntityInfo>();
 var snapshot = new List<(string Label, nint Address, byte[] Data)>(); // used by the snap / diff commands
@@ -86,6 +87,10 @@ void RunCommands()
                 case "buffs": BuffsCommand(); break;
                 case "ebuffs": EntityBuffsCommand(parts); break;
                 case "stats": StatsCommand(parts); break;
+                case "skills": SkillsCommand(); break;
+                case "mods": ModsCommand(parts); break;
+                case "plugins": PluginsCommand(parts); break;
+                case "reloadoffsets": ReloadOffsetsCommand(); break;
                 case "repoe": RepoeCommand(parts); break;
                 case "serverdata":
                 case "inventory": InventoryCommand(parts); break;
@@ -104,7 +109,8 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors>\n" +
+    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | plugins [reset <name>] | reloadoffsets\n" +
+    "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors>\n" +
     "           entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
@@ -127,7 +133,7 @@ void StateCommand()
     var worldArea = WorldAreaReader.ReadFromInGameState(memory, states.InGameState);
     Console.WriteLine(worldArea is null
         ? "WorldArea: unavailable (offset did not validate)"
-        : $"WorldArea: {worldArea.Name} ({worldArea.Id})   act {worldArea.Act}   town {worldArea.IsTown}   waypoint {worldArea.HasWaypoint}");
+        : $"WorldArea: {worldArea.Name} ({worldArea.Id})   act {worldArea.Act}   lvl {worldArea.AreaLevel}   town {worldArea.IsTown}   map {worldArea.IsMapArea}   waypoint {worldArea.HasWaypoint}{(worldArea.Tags is { Count: > 0 } t ? $"   tags [{string.Join(", ", t)}]" : "")}");
     var (awake, sleeping) = reader.ReadEntityCounts();
     Console.WriteLine($"Entities: {awake} awake, {sleeping} sleeping");
 }
@@ -248,6 +254,88 @@ void InventoryCommand(string[] p)
             Console.WriteLine($"    ({item.SlotX},{item.SlotY})-({item.EndX},{item.EndY}) {label}{extra}");
         }
     }
+}
+
+void SkillsCommand()
+{
+    var player = controller!.Player;
+    if (player is null) { Console.WriteLine("Local player not available."); return; }
+    var actor = player.GetComponent<Poe2Overlay.Core.Entities.Components.Actor>();
+    if (actor is null) { Console.WriteLine("Player has no Actor component."); return; }
+
+    var skills = actor.ActiveSkills;
+    Console.WriteLine($"Active skills ({skills.Count}):");
+    foreach (var s in skills)
+    {
+        var label = s.DisplayedName.Length > 0 ? s.DisplayedName : (s.ActiveSkillId.Length > 0 ? s.ActiveSkillId : s.GrantedEffectId);
+        Console.WriteLine($"  lvl {s.SkillLevel,2}  {label,-32} id={s.SkillId}  uses={s.TotalUses}  cd={s.CooldownMs}ms  cast={s.CastTimeMs}ms  gem={s.IsGem}  support={s.IsSupport}");
+    }
+
+    var cds = actor.Cooldowns;
+    Console.WriteLine($"Cooldowns ({cds.Count}):");
+    foreach (var c in cds)
+        Console.WriteLine($"  skill=0x{(uint)c.ActiveSkillsDatId:X8}  active={c.ActiveCooldownCount}/{c.MaxUses}  total={c.TotalCooldownTimeMs}ms  cannotUse={c.CannotBeUsed}");
+}
+
+void ModsCommand(string[] p)
+{
+    Poe2Overlay.Core.Entities.Entity? target;
+    if (p.Length > 1 && long.TryParse(p[1].TrimStart('0', 'x', 'X'), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rawAddr))
+    {
+        var addr = (nint)rawAddr;
+        var view = reader!.ReadEntity(addr);
+        if (view is null) { Console.WriteLine($"Could not read entity at 0x{addr:X}."); return; }
+        var snap = new Poe2Overlay.Core.Entities.EntitySnapshot(addr, view.Id, view.Path, view.IsValid, System.Numerics.Vector3.Zero, view.Components);
+        target = new Poe2Overlay.Core.Entities.Entity(snap, memory!);
+    }
+    else
+    {
+        var hovered = controller!.HoveredEntity;
+        if (hovered is null) { Console.WriteLine("No hovered entity (pass a hex address or hover an entity in game)."); return; }
+        target = controller.EntityList.FirstOrDefault(e => e.Address == hovered.Address);
+        if (target is null) { Console.WriteLine($"Hovered entity 0x{hovered.Address:X} is not in EntityList."); return; }
+    }
+
+    var baseComp = target.GetComponent<Poe2Overlay.Core.Entities.Components.Base>();
+    if (baseComp?.BaseItemType is { } bt)
+        Console.WriteLine($"BaseItemType: {bt.Name} ({bt.Id})  size={bt.Width}x{bt.Height}  dropLvl={bt.DropLevel}  domain={bt.ModDomain}  corrupted={bt.IsCorrupted}");
+
+    var mods = target.GetComponent<Poe2Overlay.Core.Entities.Components.Mods>()?.AllMods
+        ?? target.GetComponent<Poe2Overlay.Core.Entities.Components.ObjectMagicProperties>()?.AllMods
+        ?? Array.Empty<Poe2Overlay.Core.Entities.Components.ItemMod>();
+
+    Console.WriteLine($"Entity 0x{target.Address:X} ({target.Path}) — {mods.Count} mods:");
+    foreach (var m in mods)
+        Console.WriteLine($"  [{m.Category,-9}] {m.GenerationType,-10} lvl {m.Level,2}  {m.Id,-32} \"{m.Name}\"  values=[{string.Join(", ", m.Values)}]");
+}
+
+void PluginsCommand(string[] p)
+{
+    if (p.Length >= 3 && p[1].Equals("reset", StringComparison.OrdinalIgnoreCase))
+    {
+        var name = string.Join(' ', p.Skip(2));
+        var plugin = loader!.Plugins.FirstOrDefault(pl => pl.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (plugin is null) { Console.WriteLine($"Plugin '{name}' not found."); return; }
+        loader.ResetFaults(plugin);
+        Console.WriteLine($"Reset fault counter and re-enabled plugin '{plugin.Name}'.");
+        return;
+    }
+
+    Console.WriteLine($"Loaded plugins ({loader!.Plugins.Count}):");
+    foreach (var pl in loader.Plugins)
+    {
+        var disabled = loader.IsDisabled(pl) ? " [DISABLED]" : "";
+        var meta = PluginLoader.GetMetadata(pl);
+        var info = meta is null ? "" : $"  v{meta.Version} by {meta.Author} [{meta.ApiKind}] caps={meta.Capabilities}";
+        Console.WriteLine($"  {pl.Name}{disabled}{info}");
+    }
+}
+
+void ReloadOffsetsCommand()
+{
+    var path = Path.Combine(baseDir, "config", "offsets.json");
+    offsets!.Reload(path);
+    Console.WriteLine($"Reloaded {path} (gameVersion={offsets.GameVersion}, expectedModuleSize={(offsets.ExpectedModuleSize is { } ms ? $"0x{ms:X}" : "unset")}).");
 }
 
 void InspectCommand(string[] p)
@@ -619,7 +707,27 @@ Action closeOverlay = () => { };
 
 var tickThread = new Thread(() =>
 {
-    while (game.IsAlive) { tracker.Update(); controller.Update(); loader.Tick(); Thread.Sleep(50); }
+    var sinceSave = System.Diagnostics.Stopwatch.StartNew();
+    string? lastTickFault = null;
+    while (game.IsAlive)
+    {
+        // A fault in one update must never end this loop: the autosave below runs on this thread, so a dead loop
+        // would silently stop saving settings. Log each distinct fault once and carry on.
+        try { tracker.Update(); controller.Update(); loader.Tick(); }
+        catch (Exception ex)
+        {
+            var fault = $"{ex.GetType().Name}: {ex.Message}";
+            if (fault != lastTickFault) { lastTickFault = fault; Console.WriteLine($"[tick] update failed, continuing: {ex}"); }
+        }
+
+        // Autosave, so a crash or a closed console loses at most the last second. Unchanged files are not rewritten.
+        if (sinceSave.ElapsedMilliseconds >= 1000)
+        {
+            sinceSave.Restart();
+            try { menu.SaveAll(); } catch (Exception ex) { Console.WriteLine($"[settings] autosave failed: {ex.Message}"); }
+        }
+        Thread.Sleep(50);
+    }
 
     // The game closed: shut the overlay down on its own thread.
     closeOverlay();

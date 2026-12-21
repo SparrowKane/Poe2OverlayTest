@@ -19,6 +19,15 @@ public sealed class PluginContext
 
     /// <summary>ExileCore-style facade. Not required, so contexts built by older Hosts still compile; BaseSettingsPlugin needs it.</summary>
     public GameController? Controller { get; init; }
+
+    /// <summary>Scoped local file storage under <c>data/plugin-storage/&lt;plugin&gt;/</c> for stateful plugins and exports.</summary>
+    public PluginStorage? Storage { get; init; }
+
+    /// <summary>Rate-limited audio/log alert helper for interactive plugins.</summary>
+    public PluginNotifier? Notifier { get; init; }
+
+    /// <summary>Optional outbound HTTP helper (populated when a plugin declares <see cref="PluginCapabilities.Network"/>).</summary>
+    public PluginHttpClient? Http { get; init; }
 }
 
 /// <summary>Collects draw commands; the Host decides how to render them.</summary>
@@ -39,6 +48,35 @@ public interface IOverlayCanvas
 
     /// <summary>True when ImGui.* calls made during Render() are drawn (the ImGui overlay; false for the GDI window).</summary>
     bool SupportsImGui => false;
+}
+
+/// <summary>Identifies which plugin API style a plugin targets.</summary>
+public enum PluginApiKind
+{
+    Core,
+    ExileCore2,
+    GameHelper2,
+}
+
+/// <summary>Optional capability declarations for non-memory side effects a plugin may perform.</summary>
+[Flags]
+public enum PluginCapabilities
+{
+    None = 0,
+    LocalStorage = 1 << 0,
+    Network = 1 << 1,
+    Audio = 1 << 2,
+    InteractiveUi = 1 << 3,
+}
+
+/// <summary>Optional metadata interface for plugins. Existing plugins do not need to implement it.</summary>
+public interface IPluginMetadata
+{
+    string Version { get; }
+    string Author { get; }
+    string Description { get; }
+    PluginApiKind ApiKind => PluginApiKind.Core;
+    PluginCapabilities Capabilities => PluginCapabilities.None;
 }
 
 public interface IPlugin

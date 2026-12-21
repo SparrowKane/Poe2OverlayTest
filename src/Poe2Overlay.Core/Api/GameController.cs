@@ -51,6 +51,21 @@ public sealed class GameController
     private int _areaChangeCount;
     private long _nextSlowRead;
     private long _buffsReadAt;
+    private int _lastPlayerLevel;
+    private bool _lastPlayerAlive;
+    private HashSet<nint> _lastEntityAddrs = new();
+    private Dictionary<nint, Entity> _lastEntityMap = new();
+
+    /// <summary>Fired on the tick thread when the area changes (passes the new <see cref="AreaChangeCount"/>).</summary>
+    public event Action<int>? AreaChanged;
+    /// <summary>Fired on the tick thread when a new entity appears in <see cref="EntityList"/>.</summary>
+    public event Action<Entity>? EntityAdded;
+    /// <summary>Fired on the tick thread when an entity leaves <see cref="EntityList"/>.</summary>
+    public event Action<Entity>? EntityRemoved;
+    /// <summary>Fired on the tick thread when the local player's level increases.</summary>
+    public event Action<int>? PlayerLevelUp;
+    /// <summary>Fired on the tick thread when the local player transitions from alive to dead.</summary>
+    public event Action? PlayerDied;
 
     public GameController(MemoryReader memory, OffsetStore offsets, GameReader reader, PlayerTracker playerTracker,
         string dataDirectory, Action<string> log)
@@ -234,10 +249,31 @@ public sealed class GameController
             lock (_wrapLock) { _cache.Clear(); _wrappedFrom = null; _entityObjects = Array.Empty<Entity>(); }
             _entities = Array.Empty<EntitySnapshot>();
             _camera = null;
+            _map = null;
             _terrain = null;
+            _terrainArea = default;
+            _area = null;
             _worldArea = null;
             _serverData = null;
             _nextEntityRead = 0; // re-read now so plugins never see the old area's entities after AreaChange
+            _nextSlowRead = 0;   // re-read area, world area, server data, terrain, and buffs on this same tick
+            _lastEntityAddrs.Clear();
+            _lastEntityMap.Clear();
+            SafeRaise(AreaChanged, _areaChangeCount, nameof(AreaChanged));
+        }
+
+        // Player lifecycle events (level-up and death).
+        var local = LocalPlayer;
+        if (local is not null)
+        {
+            var alive = local.LifeCurrent > 0;
+            if (_lastPlayerAlive && !alive)
+                SafeRaise(PlayerDied, nameof(PlayerDied));
+            _lastPlayerAlive = alive;
+
+            if (_lastPlayerLevel > 0 && local.Level > _lastPlayerLevel)
+                SafeRaise(PlayerLevelUp, local.Level, nameof(PlayerLevelUp));
+            if (local.Level > 0) _lastPlayerLevel = local.Level;
         }
 
         var now = Environment.TickCount64;
@@ -257,6 +293,8 @@ public sealed class GameController
             try
             {
                 _entities = _entityReader.ReadAwake(); // empty list while not in a game area
+                if (EntityAdded is not null || EntityRemoved is not null)
+                    DispatchEntityEvents();
             }
             catch (Exception ex) { _log($"[controller] entity read failed: {ex.Message}"); }
         }
@@ -278,6 +316,47 @@ public sealed class GameController
         catch (Exception ex)
         {
             _log($"[controller] read failed: {ex.Message}");
+        }
+    }
+
+    private void DispatchEntityEvents()
+    {
+        var currentList = EntityList;
+        var currentMap = new Dictionary<nint, Entity>(currentList.Count);
+        var currentAddrs = new HashSet<nint>(currentList.Count);
+        foreach (var e in currentList)
+        {
+            currentMap[e.Address] = e;
+            currentAddrs.Add(e.Address);
+            if (!_lastEntityAddrs.Contains(e.Address))
+                SafeRaise(EntityAdded, e, nameof(EntityAdded));
+        }
+        foreach (var prevAddr in _lastEntityAddrs)
+        {
+            if (!currentAddrs.Contains(prevAddr) && _lastEntityMap.TryGetValue(prevAddr, out var removed))
+                SafeRaise(EntityRemoved, removed, nameof(EntityRemoved));
+        }
+        _lastEntityAddrs = currentAddrs;
+        _lastEntityMap = currentMap;
+    }
+
+    private void SafeRaise(Action? handler, string eventName)
+    {
+        if (handler is null) return;
+        foreach (var d in handler.GetInvocationList())
+        {
+            try { ((Action)d)(); }
+            catch (Exception ex) { _log($"[controller] {eventName} handler failed: {ex.Message}"); }
+        }
+    }
+
+    private void SafeRaise<T>(Action<T>? handler, T arg, string eventName)
+    {
+        if (handler is null) return;
+        foreach (var d in handler.GetInvocationList())
+        {
+            try { ((Action<T>)d)(arg); }
+            catch (Exception ex) { _log($"[controller] {eventName} handler failed: {ex.Message}"); }
         }
     }
 }

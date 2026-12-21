@@ -21,6 +21,12 @@ public static class UiNames
     public const string MapParent = "MapParent";
     public const string MiniMap = "MiniMap";
     public const string LargeMap = "LargeMap";
+    public const string SekhemasTrialMapParent = "SekhemasTrialMapParent";
+    public const string BrequelSkillTreeWindow = "BrequelSkillTreeWindow";
+    public const string BrequelExchangeWindow = "BrequelExchangeWindow";
+    public const string LoreweaveExchangeWindow = "LoreweaveExchangeWindow";
+    public const string VerisiumSmithingWindow = "VerisiumSmithingWindow";
+    public const string ControllerModeMapParent = "ControllerModeMapParent";
 }
 
 /// <summary>
@@ -50,6 +56,7 @@ public sealed record IngameStateSnapshot(
     /// <summary>
     /// Projects a world position (entity Position / GroundPosition) to overlay pixels; null when there is no camera or the
     /// result is not finite. The point may lie outside the screen: check <c>ScreenSize</c> before drawing.
+    /// Live-verified on PoE2 (1920x1080): row-vector multiplication (<c>v * M</c>) places the local player at screen center.
     /// </summary>
     public Vector2? WorldToScreenPoint(Vector3 world) => WorldToScreenPoint(world, columnVector: false);
 
@@ -99,6 +106,12 @@ public sealed class IngameStateReader
         (UiNames.SupportGemCutting, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.SupportGemcuttingPanelPtr), 0x7B8)),
         (UiNames.WorldMap, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.WorldMapPanelPtr), 0x7C8)),
         (UiNames.GenericItemContainer, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.GenericItemContainerPtr), 0xCF0)),
+        (UiNames.SekhemasTrialMapParent, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.SekhemasTrialMapParentPtr), 0x988)),
+        (UiNames.BrequelSkillTreeWindow, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.BrequelSkillTreeWindowPtr), 0x9D8)),
+        (UiNames.BrequelExchangeWindow, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.BrequelExchangeWindowPtr), 0x9E0)),
+        (UiNames.LoreweaveExchangeWindow, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.LoreweaveExchangeWindowPtr), 0x9E8)),
+        (UiNames.VerisiumSmithingWindow, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.VerisiumSmithingWindowPtr), 0x9F0)),
+        (UiNames.ControllerModeMapParent, Layout.Off<ImportantUiElementsOffsets>(nameof(ImportantUiElementsOffsets.ControllerModeMapParentPtr), 0xB88)),
         (UiNames.MapParent, MapParentAt),
     };
 
@@ -132,8 +145,8 @@ public sealed class IngameStateReader
 
         var matrix = ReadMatrix(ingame);
 
-        // The panel pointers (ImportantUiElementsOffsets) are fields of the game-UI object that InGameState points to, not of
-        // the InGameState object itself.
+        // Live-verified on PoE2: panel pointers (ImportantUiElementsOffsets) hang off *(InGameState + GameUiPtr)
+        // (8/10 valid panels vs 0/10 on InGameState itself).
         var gameUi = _mem.ReadPointer(ingame + GameUiAt);
 
         var ui = previous?.Ui ?? NoUi;

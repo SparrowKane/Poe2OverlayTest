@@ -1,0 +1,11 @@
+{
+  "MenuKey": "Insert",
+  "OverlayFps": 120,
+  "KeepGuiOnTop": true,
+  "KeepPluginsOnTop": true,
+  "SelectedTab": "Entity overlay",
+  "WindowX": 895,
+  "WindowY": 72,
+  "WindowWidth": 720,
+  "WindowHeight": 520
+}

@@ -67,4 +67,9 @@ public sealed class Element
         }
         return cur;
     }
+
+    public Element? FindChildByStringId(string stringId, int maxDepth = 4) =>
+        _reader.FindChildByStringId(Address, stringId, maxDepth) is { } found
+            ? new Element(_reader, found.Address, found)
+            : null;
 }

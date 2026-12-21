@@ -60,6 +60,12 @@ public sealed class UiElement
             if (addr != 0) list.Add(new UiElement(addr, _reader));
         return list;
     }
+
+    public UiElement? GetChildByPath(params int[] indices) =>
+        _reader?.ReadChildByPath(Address, indices) is { } found ? new UiElement(found, _reader) : null;
+
+    public UiElement? FindChildByStringId(string stringId, int maxDepth = 4) =>
+        _reader?.FindChildByStringId(Address, stringId, maxDepth) is { } found ? new UiElement(found, _reader) : null;
 }
 
 /// <summary>GH2-shaped view of InGameStateObject.GameUi / ImportantUiElements.</summary>
@@ -82,7 +88,62 @@ public sealed class ImportantUiElements
     public bool IsPassiveTreeOpen => IsOpen(UiNames.PassiveTree);
     public bool IsAtlasSkillsOpen => IsOpen(UiNames.AtlasSkills);
     public bool IsWorldMapOpen => IsOpen(UiNames.WorldMap);
+    public bool IsGemCuttingOpen => IsOpen(UiNames.GemCutting);
+    public bool IsSupportGemCuttingOpen => IsOpen(UiNames.SupportGemCutting);
+    public bool IsAnyPanelOpen =>
+        IsLeftPanelOpen || IsRightPanelOpen || IsPassiveTreeOpen ||
+        IsAtlasSkillsOpen || IsWorldMapOpen || IsGemCuttingOpen || IsSupportGemCuttingOpen;
     public LargeMapView? LargeMap => _core.LargeMap;
+
+    public UiElement? ChatElement => Get(UiNames.Chat);
+    public UiElement? LeftPanelElement => Get(UiNames.LeftPanel);
+    public UiElement? RightPanelElement => Get(UiNames.RightPanel);
+    public UiElement? PassiveSkillTreeElement => Get(UiNames.PassiveTree);
+    public UiElement? AtlasSkillsElement => Get(UiNames.AtlasSkills);
+    public UiElement? WorldMapElement => Get(UiNames.WorldMap);
+    public UiElement? MapParentElement => Get(UiNames.MapParent);
+    public UiElement? LargeMapElement => Get(UiNames.LargeMap);
+    public UiElement? MiniMapElement => Get(UiNames.MiniMap);
+    public UiElement? GemCuttingElement => Get(UiNames.GemCutting);
+    public UiElement? SupportGemCuttingElement => Get(UiNames.SupportGemCutting);
+    public UiElement? GenericItemContainerElement => Get(UiNames.GenericItemContainer);
+}
+
+/// <summary>GH2-shaped view of one item inside a player inventory or flask slot.</summary>
+public sealed class InventoryItemObject
+{
+    internal InventoryItemObject(InventoryItemInfo core) => Core = core;
+
+    public InventoryItemInfo Core { get; }
+    public nint Address => Core.Address;
+    public nint ItemEntityAddress => Core.ItemEntityAddress;
+    public int SlotX => Core.SlotX;
+    public int SlotY => Core.SlotY;
+    public int Width => Core.Width;
+    public int Height => Core.Height;
+    public string Path => Core.Path;
+    public string DisplayName => Core.DisplayName;
+    public int StackSize => Core.StackSize;
+    public int Charges => Core.Charges;
+    public int ChargesPerUse => Core.ChargesPerUse;
+    public RePoEBaseItem? RePoE => Core.RePoE;
+}
+
+/// <summary>GH2-shaped view of a player inventory container.</summary>
+public sealed class InventoryObject
+{
+    private IReadOnlyList<InventoryItemObject>? _items;
+
+    internal InventoryObject(InventoryInfo core) => Core = core;
+
+    public InventoryInfo Core { get; }
+    public int InventoryId => Core.InventoryId;
+    public nint Address => Core.Address;
+    public int Columns => Core.Columns;
+    public int Rows => Core.Rows;
+    public int ServerRequestCounter => Core.ServerRequestCounter;
+    public IReadOnlyList<InventoryItemObject> Items =>
+        _items ??= Core.Items.Select(static i => new InventoryItemObject(i)).ToList();
 }
 
 /// <summary>GH2-shaped view of the current area's metadata and entities.</summary>
@@ -98,21 +159,33 @@ public sealed class AreaInstance
     public WorldAreaInfo? WorldArea => _core.WorldArea;
     public ServerDataSnapshot? ServerData => _core.ServerData;
     public IReadOnlyList<InventoryInfo> PlayerInventories => _core.ServerData?.Inventories ?? Array.Empty<InventoryInfo>();
+    public IReadOnlyList<InventoryObject> InventoryObjects =>
+        _core.ServerData is { } sd ? sd.Inventories.Select(static inv => new InventoryObject(inv)).ToList() : Array.Empty<InventoryObject>();
     public InventoryInfo? GetInventory(int inventoryId) => _core.ServerData?.GetInventory(inventoryId);
     public InventoryInfo? GetInventory(InventoryId id) => _core.ServerData?.GetInventory(id);
+    public InventoryObject? GetInventoryObject(int inventoryId) =>
+        _core.ServerData?.GetInventory(inventoryId) is { } inv ? new InventoryObject(inv) : null;
+    public InventoryObject? GetInventoryObject(InventoryId id) => GetInventoryObject((int)id);
     public string CurrentAreaName => _core.WorldArea?.Name ?? "";
     public string CurrentAreaId => _core.WorldArea?.Id ?? "";
     public bool IsTown => _core.WorldArea?.IsTown ?? false;
+    public bool IsMapArea => _core.WorldArea?.IsMapArea ?? false;
+    public int MaxAreaLevel => _core.WorldArea?.MaxLevel ?? 0;
     public IReadOnlyList<string> AreaTags => _core.WorldArea?.Tags ?? Array.Empty<string>();
     public Entity? Player => _core.Player;
     public Entity? LocalPlayerEntity => _core.Player;
     public IReadOnlyList<Entity> AwakeEntities => _core.EntityList;
     public IReadOnlyList<Entity> ValidEntities => _core.EntityList.Where(e => e.IsValid).ToList();
     public IEnumerable<Entity> Monsters => _core.EntitiesOfKind(EntityKind.Monster);
+    public IEnumerable<Entity> Npcs => _core.EntitiesOfKind(EntityKind.Npc);
     public IEnumerable<Entity> Chests => _core.EntitiesOfKind(EntityKind.Chest);
     public IEnumerable<Entity> WorldItems => _core.EntitiesOfKind(EntityKind.WorldItem);
     public IEnumerable<Entity> Shrines => _core.EntitiesOfKind(EntityKind.Shrine);
     public IEnumerable<Entity> Portals => _core.EntitiesOfKind(EntityKind.Portal);
+    public IEnumerable<Entity> AreaTransitions => _core.EntitiesOfKind(EntityKind.AreaTransition);
+    public IEnumerable<Entity> TerrainEntities => _core.EntitiesOfKind(EntityKind.Terrain);
+    public IEnumerable<Entity> GetEntitiesByMetadata(string pathSubstring) =>
+        _core.EntityList.Where(e => e.IsValid && e.Path.Contains(pathSubstring, StringComparison.OrdinalIgnoreCase));
     public TerrainData? Terrain => _core.Terrain;
 
     public bool TryGetEntityById(uint id, out Entity entity)
@@ -195,6 +268,7 @@ public sealed class GameStates
     }
 
     public InGameStateObject InGameStateObject { get; }
+    public bool IsInGame => _core.IsInGame;
     public int AreaChangeCount => _core.AreaChangeCount;
     public string Status => _core.Status;
 }
@@ -223,6 +297,15 @@ public sealed class GameHelperCore
     public IReadOnlyDictionary<string, int> GetLocalPlayerNamedStats() =>
         Controller.Player?.GetComponent<Stats>()?.GetNamedStats() ?? new Dictionary<string, int>();
     public Actor? GetLocalPlayerActor() => Controller.Player?.GetComponent<Actor>();
+    public IReadOnlyList<ActiveSkillInfo> GetLocalPlayerActiveSkills() =>
+        Controller.Player?.GetComponent<Actor>()?.ActiveSkills ?? Array.Empty<ActiveSkillInfo>();
+    public IReadOnlyList<SkillCooldownInfo> GetLocalPlayerCooldowns() =>
+        Controller.Player?.GetComponent<Actor>()?.Cooldowns ?? Array.Empty<SkillCooldownInfo>();
+    public BaseItemTypeInfo? GetBaseItemType(Entity entity) => entity.GetComponent<Base>()?.BaseItemType;
+    public IReadOnlyList<ItemMod> GetEntityMods(Entity entity) =>
+        entity.GetComponent<Mods>()?.AllMods
+        ?? entity.GetComponent<ObjectMagicProperties>()?.AllMods
+        ?? Array.Empty<ItemMod>();
     public Player? GetLocalPlayerPlayer() => Controller.Player?.GetComponent<Player>();
     public RePoEBaseItem? GetRePoEBaseItem(string metadataId) =>
         RePoEData.TryGetBaseItem(metadataId, out var item) ? item : null;
@@ -230,5 +313,9 @@ public sealed class GameHelperCore
         RePoEData.TryGetWorldArea(areaId, out var area) ? area : null;
     public RePoEBuff? GetRePoEBuff(string buffId) =>
         RePoEData.TryGetBuff(buffId, out var buff) ? buff : null;
+    public RePoEMod? GetRePoEMod(string modId) =>
+        RePoEData.TryGetMod(modId, out var mod) ? mod : null;
+    public RePoEStat? GetRePoEStat(string statId) =>
+        RePoEData.TryGetStat(statId, out var stat) ? stat : null;
     public void Log(string message) => Controller.Log(message);
 }

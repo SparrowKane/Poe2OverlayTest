@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using GameOffsets.Natives;
 using GameOffsets.Objects.Components;
+using GameOffsets.Objects.FilesStructures;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
 
@@ -105,11 +106,195 @@ public sealed class Chest : EntityComponent
     public bool IsOpened => Read<bool>(OpenedAt);
 }
 
-/// <summary>Monster magic properties (rarity). Monsters carry this; items carry <see cref="Mods"/> instead.</summary>
+/// <summary>Category of a mod array on an item or monster.</summary>
+public enum ModCategory
+{
+    Implicit,
+    Explicit,
+    Enchant,
+    Hellscape,
+    Crucible,
+}
+
+/// <summary>One mod read from <see cref="Mods"/> or <see cref="ObjectMagicProperties"/>, enriched from <c>Mods.dat</c> (schema v7).</summary>
+public sealed record ItemMod(
+    string Id,
+    string Name,
+    int Level,
+    ModDomain Domain,
+    ModGenerationType GenerationType,
+    ModCategory Category,
+    IReadOnlyList<int> Values,
+    int RawValue0,
+    nint ModRowPtr);
+
+/// <summary>Typed metadata read from <c>BaseItemTypes.dat</c> (schema v7).</summary>
+public sealed record BaseItemTypeInfo(
+    string Id,
+    string Name,
+    string InheritsFrom,
+    int Width,
+    int Height,
+    int DropLevel,
+    int SizeOnGround,
+    ModDomain ModDomain,
+    uint Hash32,
+    bool IsCorrupted);
+
+/// <summary>One active skill entry read from <see cref="Actor"/> via <c>GrantedEffectsPerLevel</c> / <c>GrantedEffects</c> / <c>ActiveSkills</c>.</summary>
+public sealed record ActiveSkillInfo(
+    nint DetailsAddress,
+    uint IdAndEquipmentInfo,
+    int UseStage,
+    int CastType,
+    int TotalUses,
+    int TotalCooldownTimeMs,
+    string GrantedEffectId,
+    string ActiveSkillId,
+    string DisplayedName,
+    string Description,
+    string IconDdsFile,
+    bool IsSupport,
+    bool IsGem,
+    bool IsManuallyCasted,
+    int SkillLevel,
+    int CostMultiplier,
+    int StoredUses,
+    int CooldownMs,
+    int VaalSouls,
+    int VaalStoredUses,
+    int CastTimeMs,
+    int AttackSpeedMultiplier,
+    int SkillId);
+
+/// <summary>One skill cooldown bucket read from <see cref="Actor"/>.</summary>
+public sealed record SkillCooldownInfo(
+    int ActiveSkillsDatId,
+    uint IdAndEquipmentInfo,
+    int MaxUses,
+    int TotalCooldownTimeMs,
+    int ActiveCooldownCount,
+    bool CannotBeUsed,
+    IReadOnlyList<SkillRecharge> Recharges);
+
+internal sealed class TimedCache<T> where T : class
+{
+    private sealed record Entry(long At, T Value);
+    private readonly double _ttlMs;
+    private volatile Entry? _entry;
+
+    public TimedCache(double ttlMs = 4.0) => _ttlMs = ttlMs;
+
+    public T GetOrAdd(Func<T> factory)
+    {
+        var existing = _entry;
+        if (existing is not null && System.Diagnostics.Stopwatch.GetElapsedTime(existing.At).TotalMilliseconds < _ttlMs)
+            return existing.Value;
+        var value = factory();
+        _entry = new Entry(System.Diagnostics.Stopwatch.GetTimestamp(), value);
+        return value;
+    }
+}
+
+internal static class DatText
+{
+    public static string ReadValidatedString(MemoryReader memory, nint ptr, int maxChars = 128, bool allowNewlines = false)
+    {
+        if (ptr == 0) return string.Empty;
+        var s = memory.ReadUtf16(ptr, maxChars);
+        if (IsValid(s, allowNewlines)) return s;
+        s = memory.ReadUtf8(ptr, maxChars);
+        return IsValid(s, allowNewlines) ? s : string.Empty;
+    }
+
+    public static bool IsValid(string s, bool allowNewlines = false)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        foreach (var c in s)
+        {
+            if (char.IsControl(c) && !(allowNewlines && c is '\n' or '\r' or '\t'))
+                return false;
+        }
+        return true;
+    }
+}
+
+internal static class ModReader
+{
+    private const int MaxModsPerCategory = 64;
+    private const int MaxValuesPerMod = 16;
+
+    private static readonly int ModsAt = (int)Marshal.OffsetOf<ModsAndObjectMagicProperties>(nameof(ModsAndObjectMagicProperties.Mods));
+    private static readonly int ImplicitAt = (int)Marshal.OffsetOf<AllModsType>(nameof(AllModsType.ImplicitMods));
+    private static readonly int ExplicitAt = (int)Marshal.OffsetOf<AllModsType>(nameof(AllModsType.ExplicitMods));
+    private static readonly int EnchantAt = (int)Marshal.OffsetOf<AllModsType>(nameof(AllModsType.EnchantMods));
+    private static readonly int HellscapeAt = (int)Marshal.OffsetOf<AllModsType>(nameof(AllModsType.HellscapeMods));
+    private static readonly int CrucibleAt = (int)Marshal.OffsetOf<AllModsType>(nameof(AllModsType.CrucibleMods));
+
+    public static IReadOnlyList<ItemMod> ReadCategory(MemoryReader memory, nint detailsAddress, ModCategory category)
+    {
+        var rel = category switch
+        {
+            ModCategory.Implicit => ImplicitAt,
+            ModCategory.Explicit => ExplicitAt,
+            ModCategory.Enchant => EnchantAt,
+            ModCategory.Hellscape => HellscapeAt,
+            ModCategory.Crucible => CrucibleAt,
+            _ => ExplicitAt,
+        };
+
+        var rawMods = memory.ReadStdVector<ModArrayStruct>(detailsAddress + ModsAt + rel, MaxModsPerCategory);
+        if (rawMods.Length == 0 || rawMods.Length > MaxModsPerCategory)
+            return Array.Empty<ItemMod>();
+
+        var result = new List<ItemMod>(rawMods.Length);
+        foreach (var m in rawMods)
+        {
+            if (m.ModsPtr == 0) continue;
+            var dat = memory.Read<ModsDatOffset>(m.ModsPtr);
+            var id = DatText.ReadValidatedString(memory, dat.IdPtr, 96);
+            var name = DatText.ReadValidatedString(memory, dat.NamePtr, 96);
+            if (id.Length == 0 && name.Length == 0) continue;
+
+            var values = ReadValues(memory, m, dat);
+            var level = dat.Level is >= 0 and <= 200 ? dat.Level : 0;
+            result.Add(new ItemMod(id, name, level, dat.Domain, dat.GenerationType, category, values, m.Value0, m.ModsPtr));
+        }
+
+        return result;
+    }
+
+    public static IReadOnlyList<ItemMod> ReadAll(MemoryReader memory, nint detailsAddress)
+    {
+        var list = new List<ItemMod>();
+        list.AddRange(ReadCategory(memory, detailsAddress, ModCategory.Implicit));
+        list.AddRange(ReadCategory(memory, detailsAddress, ModCategory.Explicit));
+        list.AddRange(ReadCategory(memory, detailsAddress, ModCategory.Enchant));
+        list.AddRange(ReadCategory(memory, detailsAddress, ModCategory.Hellscape));
+        list.AddRange(ReadCategory(memory, detailsAddress, ModCategory.Crucible));
+        return list;
+    }
+
+    private static IReadOnlyList<int> ReadValues(MemoryReader memory, ModArrayStruct m, ModsDatOffset dat)
+    {
+        var count = m.Values.TotalElements(sizeof(int));
+        if (count is > 0 and <= MaxValuesPerMod && m.Values.First != 0)
+        {
+            var arr = new int[count];
+            for (var i = 0; i < count; i++)
+                arr[i] = memory.Read<int>(m.Values.First + i * sizeof(int));
+            return arr;
+        }
+        return new[] { dat.Stat1Value, dat.Stat2Value, dat.Stat3Value, dat.Stat4Value };
+    }
+}
+
+/// <summary>Monster magic properties (rarity and mods). Monsters carry this; items carry <see cref="Mods"/> instead.</summary>
 public sealed class ObjectMagicProperties : EntityComponent
 {
     private static readonly int DetailsAt = OffsetOf<ObjectMagicPropertiesOffsets>(nameof(ObjectMagicPropertiesOffsets.Details1));
     private static readonly int RarityAt = OffsetOf<ModsAndObjectMagicProperties>(nameof(ModsAndObjectMagicProperties.Rarity));
+    private readonly TimedCache<IReadOnlyList<ItemMod>> _allModsCache = new();
 
     public Rarity Rarity
     {
@@ -119,13 +304,22 @@ public sealed class ObjectMagicProperties : EntityComponent
             return r is >= 0 and <= 3 ? (Rarity)r : Rarity.Normal;
         }
     }
+
+    public IReadOnlyList<ItemMod> ImplicitMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Implicit);
+    public IReadOnlyList<ItemMod> ExplicitMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Explicit);
+    public IReadOnlyList<ItemMod> EnchantMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Enchant);
+    public IReadOnlyList<ItemMod> HellscapeMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Hellscape);
+    public IReadOnlyList<ItemMod> CrucibleMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Crucible);
+    public IReadOnlyList<ItemMod> AllMods => _allModsCache.GetOrAdd(() => ModReader.ReadAll(Memory, Address + DetailsAt));
+    public IReadOnlyList<ItemMod> GetMods(ModCategory category) => ModReader.ReadCategory(Memory, Address + DetailsAt, category);
 }
 
-/// <summary>Item mods (rarity for now; the mod arrays need Mods.dat names before they are useful).</summary>
+/// <summary>Item mods (rarity and mod arrays decoded via <c>ModsDatOffset</c>).</summary>
 public sealed class Mods : EntityComponent
 {
     private static readonly int DetailsAt = OffsetOf<ModsOffsets>(nameof(ModsOffsets.Details0));
     private static readonly int RarityAt = OffsetOf<ModsAndObjectMagicProperties>(nameof(ModsAndObjectMagicProperties.Rarity));
+    private readonly TimedCache<IReadOnlyList<ItemMod>> _allModsCache = new();
 
     public Rarity Rarity
     {
@@ -135,6 +329,14 @@ public sealed class Mods : EntityComponent
             return r is >= 0 and <= 3 ? (Rarity)r : Rarity.Normal;
         }
     }
+
+    public IReadOnlyList<ItemMod> ImplicitMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Implicit);
+    public IReadOnlyList<ItemMod> ExplicitMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Explicit);
+    public IReadOnlyList<ItemMod> EnchantMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Enchant);
+    public IReadOnlyList<ItemMod> HellscapeMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Hellscape);
+    public IReadOnlyList<ItemMod> CrucibleMods => ModReader.ReadCategory(Memory, Address + DetailsAt, ModCategory.Crucible);
+    public IReadOnlyList<ItemMod> AllMods => _allModsCache.GetOrAdd(() => ModReader.ReadAll(Memory, Address + DetailsAt));
+    public IReadOnlyList<ItemMod> GetMods(ModCategory category) => ModReader.ReadCategory(Memory, Address + DetailsAt, category);
 }
 
 /// <summary>Player name, level and total experience.</summary>
@@ -174,6 +376,26 @@ public sealed class Base : EntityComponent
             // Encoding of this id has not been verified: try UTF-16 first, then UTF-8.
             var id = Memory.ReadUtf16(text);
             return id.Length > 0 ? id : Memory.ReadUtf8(text);
+        }
+    }
+
+    /// <summary>Typed <c>BaseItemTypes.dat</c> (schema v7) row metadata, or null if the row pointer cannot be validated.</summary>
+    public BaseItemTypeInfo? BaseItemType
+    {
+        get
+        {
+            var rowPtr = Memory.ReadPointer(Address + OffsetOf<BaseOffsets>(nameof(BaseOffsets.BaseItemTypesRowPtr)));
+            if (rowPtr == 0) return null;
+            var dat = Memory.Read<BaseItemTypesDatOffset>(rowPtr);
+            var id = DatText.ReadValidatedString(Memory, dat.IdPtr, 128);
+            var name = DatText.ReadValidatedString(Memory, dat.NamePtr, 128);
+            if (id.Length == 0 && name.Length == 0) return null;
+            var inherits = DatText.ReadValidatedString(Memory, dat.InheritsFromPtr, 128);
+            var w = dat.Width is >= 0 and <= 12 ? dat.Width : 0;
+            var h = dat.Height is >= 0 and <= 12 ? dat.Height : 0;
+            var dropLevel = dat.DropLevel is >= 0 and <= 200 ? dat.DropLevel : 0;
+            var sizeOnGround = dat.SizeOnGround is >= 0 and <= 100 ? dat.SizeOnGround : 0;
+            return new BaseItemTypeInfo(id, name, inherits, w, h, dropLevel, sizeOnGround, dat.ModDomain, dat.Hash32, dat.IsCorrupted);
         }
     }
 
@@ -309,13 +531,20 @@ public sealed class StateMachine : EntityComponent
     public IReadOnlyList<long> RawStates => Memory.ReadStdVector<long>(Address + StatesAt, 256);
 }
 
-/// <summary>Actor component: current animation id, skill/cooldown counts, and deployed entities (totems, minions, traps).</summary>
+/// <summary>Actor component: current animation id, active skills/granted effects, cooldowns, and deployed entities (totems, minions, traps).</summary>
 public sealed class Actor : EntityComponent
 {
+    private const int MaxSkills = 256;
+    private const int MaxCooldowns = 256;
+    private const int MaxRecharges = 32;
+
     private static readonly int AnimAt = OffsetOf<ActorOffset>(nameof(ActorOffset.AnimationId));
     private static readonly int SkillsAt = OffsetOf<ActorOffset>(nameof(ActorOffset.ActiveSkillsPtr));
     private static readonly int CooldownsAt = OffsetOf<ActorOffset>(nameof(ActorOffset.CooldownsPtr));
     private static readonly int DeployedAt = OffsetOf<ActorOffset>(nameof(ActorOffset.DeployedEntityArray));
+
+    private readonly TimedCache<IReadOnlyList<ActiveSkillInfo>> _skillsCache = new();
+    private readonly TimedCache<IReadOnlyList<SkillCooldownInfo>> _cooldownsCache = new();
 
     public int AnimationId => Read<int>(AnimAt);
 
@@ -324,7 +553,7 @@ public sealed class Actor : EntityComponent
         get
         {
             var vec = Read<StdVector>(SkillsAt);
-            return (int)Math.Clamp(vec.TotalElements(Marshal.SizeOf<ActiveSkillStructure>()), 0, 256);
+            return (int)Math.Clamp(vec.TotalElements(Marshal.SizeOf<ActiveSkillStructure>()), 0, MaxSkills);
         }
     }
 
@@ -333,12 +562,165 @@ public sealed class Actor : EntityComponent
         get
         {
             var vec = Read<StdVector>(CooldownsAt);
-            return (int)Math.Clamp(vec.TotalElements(Marshal.SizeOf<ActiveSkillCooldown>()), 0, 256);
+            return (int)Math.Clamp(vec.TotalElements(Marshal.SizeOf<ActiveSkillCooldown>()), 0, MaxCooldowns);
         }
     }
 
     public IReadOnlyList<DeployedEntityStructure> DeployedEntities =>
-        Memory.ReadStdVector<DeployedEntityStructure>(Address + DeployedAt, 256);
+        Memory.ReadStdVector<DeployedEntityStructure>(Address + DeployedAt, MaxSkills);
+
+    /// <summary>
+    /// Active skills read from <c>Actor.ActiveSkillsPtr</c>, enriched via <c>GrantedEffectsPerLevelDatOffset</c>,
+    /// <c>GrantedEffectsDatOffset</c>, and <c>ActiveSkillsDatOffset</c>.
+    /// </summary>
+    public IReadOnlyList<ActiveSkillInfo> ActiveSkills => _skillsCache.GetOrAdd(ReadActiveSkills);
+
+    private IReadOnlyList<ActiveSkillInfo> ReadActiveSkills()
+    {
+        var entries = Memory.ReadStdVector<ActiveSkillStructure>(Address + SkillsAt, MaxSkills);
+        if (entries.Length == 0 || entries.Length > MaxSkills)
+            return Array.Empty<ActiveSkillInfo>();
+
+        var result = new List<ActiveSkillInfo>(entries.Length);
+        foreach (var entry in entries)
+        {
+            if (entry.ActiveSkillPtr == 0) continue;
+            var details = Memory.Read<ActiveSkillDetails>(entry.ActiveSkillPtr);
+
+            string grantedEffectId = string.Empty;
+            string activeSkillId = string.Empty;
+            string displayedName = string.Empty;
+            string description = string.Empty;
+            string iconDdsFile = string.Empty;
+            bool isSupport = false, isGem = false, isManuallyCasted = false;
+            int skillLevel = 0, costMultiplier = 0, storedUses = 0, cooldownMs = 0;
+            int vaalSouls = 0, vaalStoredUses = 0, castTimeMs = 0, attackSpeedMult = 0, skillId = 0;
+
+            if (details.GrantedEffectsPerLevelDatRow != 0)
+            {
+                var gepl = Memory.Read<GrantedEffectsPerLevelDatOffset>(details.GrantedEffectsPerLevelDatRow);
+                skillLevel = gepl.Level is >= 0 and <= 100 ? gepl.Level : 0;
+                costMultiplier = gepl.CostMultiplier is >= 0 and <= 10000 ? gepl.CostMultiplier : 0;
+                storedUses = gepl.StoredUses is >= 0 and <= 1000 ? gepl.StoredUses : 0;
+                cooldownMs = gepl.Cooldown is >= 0 and <= 600000 ? gepl.Cooldown : 0;
+                vaalSouls = gepl.VaalSouls is >= 0 and <= 10000 ? gepl.VaalSouls : 0;
+                vaalStoredUses = gepl.VaalStoredUses is >= 0 and <= 100 ? gepl.VaalStoredUses : 0;
+                attackSpeedMult = gepl.AttackSpeedMultiplier;
+
+                if (gepl.GrantedEffectDatPtr != 0)
+                {
+                    var ge = Memory.Read<GrantedEffectsDatOffset>(gepl.GrantedEffectDatPtr);
+                    grantedEffectId = DatText.ReadValidatedString(Memory, ge.Name, 96);
+                    isSupport = ge.IsSupport;
+                    castTimeMs = ge.CastTime is >= 0 and <= 60000 ? ge.CastTime : 0;
+                    skillId = ge.SkillId;
+
+                    var activePtr = ge.ActiveSkillRowPtr != 0 ? ge.ActiveSkillRowPtr : ge.ActiveSkillDatPtr;
+                    if (!TryReadActiveSkillDat(activePtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted)
+                        && ge.ActiveSkillRowPtr != 0 && ge.ActiveSkillDatPtr != 0)
+                    {
+                        TryReadActiveSkillDat(ge.ActiveSkillDatPtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted);
+                    }
+                }
+            }
+
+            result.Add(new ActiveSkillInfo(
+                entry.ActiveSkillPtr,
+                details.UnknownIdAndEquipmentInfo,
+                details.UseStage,
+                details.CastType,
+                details.TotalUses,
+                details.TotalCooldownTimeInMs,
+                grantedEffectId,
+                activeSkillId,
+                displayedName,
+                description,
+                iconDdsFile,
+                isSupport,
+                isGem,
+                isManuallyCasted,
+                skillLevel,
+                costMultiplier,
+                storedUses,
+                cooldownMs,
+                vaalSouls,
+                vaalStoredUses,
+                castTimeMs,
+                attackSpeedMult,
+                skillId));
+        }
+
+        return result;
+    }
+
+    /// <summary>Skill cooldown buckets read from <c>Actor.CooldownsPtr</c>.</summary>
+    public IReadOnlyList<SkillCooldownInfo> Cooldowns => _cooldownsCache.GetOrAdd(ReadCooldowns);
+
+    private IReadOnlyList<SkillCooldownInfo> ReadCooldowns()
+    {
+        var raw = Memory.ReadStdVector<ActiveSkillCooldown>(Address + CooldownsAt, MaxCooldowns);
+        if (raw.Length == 0 || raw.Length > MaxCooldowns)
+            return Array.Empty<SkillCooldownInfo>();
+
+        var result = new List<SkillCooldownInfo>(raw.Length);
+        foreach (var cd in raw)
+        {
+            var rechargeCount = (int)Math.Clamp(cd.CooldownsList.TotalElements(Marshal.SizeOf<SkillRecharge>()), 0, MaxRecharges);
+            var recharges = rechargeCount > 0 && cd.CooldownsList.First != 0
+                ? ReadRecharges(cd.CooldownsList.First, rechargeCount)
+                : Array.Empty<SkillRecharge>();
+
+            result.Add(new SkillCooldownInfo(
+                cd.ActiveSkillsDatId,
+                cd.UnknownIdAndEquipmentInf0,
+                cd.MaxUses,
+                cd.TotalCooldownTimeInMs,
+                cd.TotalActiveCooldowns(),
+                cd.CannotBeUsed(),
+                recharges));
+        }
+
+        return result;
+    }
+
+    public SkillCooldownInfo? GetCooldown(int activeSkillsDatId) =>
+        Cooldowns.FirstOrDefault(c => c.ActiveSkillsDatId == activeSkillsDatId);
+
+    public ActiveSkillInfo? GetSkill(string skillIdOrName) =>
+        ActiveSkills.FirstOrDefault(s =>
+            s.ActiveSkillId.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase) ||
+            s.GrantedEffectId.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase) ||
+            s.DisplayedName.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase));
+
+    private bool TryReadActiveSkillDat(nint ptr, out string id, out string displayedName, out string description,
+        out string iconDdsFile, out bool isGem, out bool isManuallyCasted)
+    {
+        id = displayedName = description = iconDdsFile = string.Empty;
+        isGem = isManuallyCasted = false;
+        if (ptr == 0) return false;
+
+        var dat = Memory.Read<ActiveSkillsDatOffset>(ptr);
+        var candId = DatText.ReadValidatedString(Memory, dat.IdPtr, 96);
+        var candName = DatText.ReadValidatedString(Memory, dat.DisplayedNamePtr, 96);
+        if (candId.Length == 0 && candName.Length == 0) return false;
+
+        id = candId;
+        displayedName = candName;
+        description = DatText.ReadValidatedString(Memory, dat.DescriptionPtr, 256, allowNewlines: true);
+        iconDdsFile = DatText.ReadValidatedString(Memory, dat.IconDdsFilePtr, 260);
+        isGem = dat.IsGem;
+        isManuallyCasted = dat.IsManuallyCasted;
+        return true;
+    }
+
+    private IReadOnlyList<SkillRecharge> ReadRecharges(nint firstPtr, int count)
+    {
+        var stride = Marshal.SizeOf<SkillRecharge>();
+        var list = new SkillRecharge[count];
+        for (var i = 0; i < count; i++)
+            list[i] = Memory.Read<SkillRecharge>(firstPtr + i * stride);
+        return list;
+    }
 }
 
 /// <summary>Transitionable object state (levers, doors, gates, breach/delirium props).</summary>

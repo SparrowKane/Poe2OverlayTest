@@ -17,6 +17,9 @@ public static class SettingsStore
         WriteIndented = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        // Plain settings of ported plugins may be System.Numerics types (Vector2/Vector4 are structs with public fields,
+        // which would otherwise be written as {} and lose their value).
+        IncludeFields = true,
     };
 
     public static IEnumerable<PropertyInfo> Properties(Type type) =>
@@ -26,38 +29,85 @@ public static class SettingsStore
     public static SubmenuAttribute? GetSubmenuAttribute(PropertyInfo property) =>
         property.GetCustomAttribute<SubmenuAttribute>() ?? property.PropertyType.GetCustomAttribute<SubmenuAttribute>();
 
+    // Save runs from the UI thread (menu closed) and the tick thread (autosave), so file access is serialised.
+    private static readonly object FileGate = new();
+    private static readonly Dictionary<string, string> Written = new(); // path -> JSON last written
+    private static readonly HashSet<string> FailedSaves = new();       // report a failing path once, not on every autosave
+
+    /// <summary>
+    /// Loads the file, or its .bak copy (the previous save) when the file is damaged. A damaged file is kept as
+    /// .corrupt so that saving afterwards cannot destroy it.
+    /// </summary>
     public static T Load<T>(string path, Action<string>? log = null) where T : new()
     {
-        var settings = new T();
-        if (!File.Exists(path)) return settings;
+        lock (FileGate)
+        {
+            if (!File.Exists(path)) return new T();
+            if (TryRead(path, path, out T settings, log)) return settings;
 
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path),
-                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return settings;
-            ReadObject(settings, doc.RootElement, Path.GetFileName(path), log);
+            try { File.Copy(path, path + ".corrupt", overwrite: true); } catch { /* best effort */ }
+
+            var backup = path + ".bak";
+            if (File.Exists(backup) && TryRead(backup, path, out settings, log))
+            {
+                try { File.Copy(backup, path, overwrite: true); } catch { /* the next save rewrites it */ }
+                log?.Invoke($"[settings] restored {Path.GetFileName(path)} from its backup.");
+                return settings;
+            }
+
+            log?.Invoke($"[settings] using defaults for {Path.GetFileName(path)}.");
+            return new T();
         }
-        catch (Exception ex)
-        {
-            log?.Invoke($"[settings] could not read {path} ({ex.Message}); using defaults.");
-        }
-        return settings;
     }
 
-    public static void Save(object settings, string path, Action<string>? log = null)
+    private static bool TryRead<T>(string file, string path, out T settings, Action<string>? log) where T : new()
     {
+        settings = new T();
         try
         {
-            var values = WriteObject(settings);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(values, Options));
-            File.Move(temp, path, overwrite: true);
+            using var doc = JsonDocument.Parse(File.ReadAllText(file),
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            ReadObject(settings!, doc.RootElement, Path.GetFileName(path), log);
+            return true;
         }
         catch (Exception ex)
         {
-            log?.Invoke($"[settings] could not save {path} ({ex.Message})");
+            log?.Invoke($"[settings] could not read {file} ({ex.Message}).");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the settings if they differ from what was last written, so it is cheap to call often. The data goes to
+    /// a temporary file, is flushed to disk and then swapped in, keeping the previous version as .bak.
+    /// </summary>
+    public static void Save(object settings, string path, Action<string>? log = null)
+    {
+        lock (FileGate)
+        {
+            try
+            {
+                var json = JsonSerializer.Serialize(WriteObject(settings), Options);
+                if (Written.TryGetValue(path, out var last) && last == json && File.Exists(path)) return;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var temp = path + ".tmp";
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                {
+                    stream.Write(System.Text.Encoding.UTF8.GetBytes(json));
+                    stream.Flush(flushToDisk: true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+                else File.Move(temp, path);
+
+                Written[path] = json;
+                FailedSaves.Remove(path);
+            }
+            catch (Exception ex)
+            {
+                if (FailedSaves.Add(path)) log?.Invoke($"[settings] could not save {path} ({ex.Message})");
+            }
         }
     }
 

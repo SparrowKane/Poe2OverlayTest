@@ -37,9 +37,8 @@ namespace GameOffsets.Objects.States.InGameState
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct PassiveSkillTreeStruct
     {
-        // TODO/Update: cache location isn't working, wait for EA to be over to see if cache location start
-        // working again...updated to use NonCache location.
-        // [FieldOffset(0x5B0)] public IntPtr SkillTreeNodeUiElements; // 3nd child ~ reading from cache location
+        // Reads SkillTreeNodeUiElements from the non-cached children vector (3rd child at offset 0x10).
+        // Re-check whether the cached slot at 0x5B0 is populated on future PoE2 builds.
         public static int ChildNumber = (3 - 1) * 0x08;
     }
 }

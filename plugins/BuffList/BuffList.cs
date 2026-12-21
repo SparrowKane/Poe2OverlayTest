@@ -13,7 +13,8 @@ public sealed class BuffListSettings : ISettings
     [Menu("Show timers", "Seconds left next to each effect")] public ToggleNode ShowTimers { get; set; } = new(true);
     [Menu("Show timer bars", "A thin bar under each timed effect")] public ToggleNode ShowTimerBars { get; set; } = new(true);
     [Menu("Use RePoE names", "Use human-readable names from RePoE buffs.json when no friendlyName override is set")] public ToggleNode UseRePoENames { get; set; } = new(true);
-    [Menu("Color debuffs", "Tint effects marked as Debuff in RePoE buffs.json")] public ToggleNode ColorDebuffs { get; set; } = new(true);
+    [Menu("Color debuffs", "Tint debuffs/ailments (BuffKind.Debuff or RePoE Debuff category)")] public ToggleNode ColorDebuffs { get; set; } = new(true);
+    [Menu("Hide internal effects", "Hide internal/technical state effects (BuffType 18) automatically")] public ToggleNode HideInternal { get; set; } = new(false);
     [Menu("Max lines")] public RangeNode<int> MaxLines { get; set; } = new(15, 1, 50);
     [Menu("Buff list X")] public RangeNode<int> X { get; set; } = new(260, 0, 3840);
     [Menu("Buff list Y")] public RangeNode<int> Y { get; set; } = new(20, 0, 2160);
@@ -243,6 +244,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     private bool IsHidden(Config config, BuffInfo buff)
     {
         if (!Settings.ShowFlasks.Value && buff.IsFlask) return true;
+        if (Settings.HideInternal.Value && buff.IsInternal) return true;
 
         if (!config.HiddenByName.TryGetValue(buff.Name, out var hidden))
         {
@@ -425,8 +427,9 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
         foreach (var buff in snap.Visible.Take(maxLines))
         {
             var isDebuff = Settings.ColorDebuffs.Value && !buff.IsFlask &&
-                           RePoEData.TryGetBuff(buff.Name, out var repoeBuff) &&
-                           repoeBuff.Category.Equals("Debuff", StringComparison.OrdinalIgnoreCase);
+                           (buff.IsDebuff ||
+                            (RePoEData.TryGetBuff(buff.Name, out var repoeBuff) &&
+                             repoeBuff.Category.Equals("Debuff", StringComparison.OrdinalIgnoreCase)));
             var textColor = buff.IsFlask ? ColorFlask : isDebuff ? ColorDebuff : ColorBuff;
             var barColor = buff.IsFlask ? ColorBarFlask : isDebuff ? ColorBarDebuff : ColorBarBuff;
 

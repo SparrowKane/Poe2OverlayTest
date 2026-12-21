@@ -22,4 +22,7 @@
   <Folder Name="/ThirdParty/">
     <Project Path="ThirdParty/ClickableTransparentOverlay/ClickableTransparentOverlay.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Poe2Overlay.Tests/Poe2Overlay.Tests.csproj" />
+  </Folder>
 </Solution>

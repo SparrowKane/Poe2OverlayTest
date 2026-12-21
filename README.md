@@ -1,8 +1,8 @@
 # Poe2Overlay
 
-Read-only, from-scratch overlay framework for Path of Exile 2.
+From-scratch overlay framework for Path of Exile 2.
 
-Design rules: the process handle is opened with PROCESS_VM_READ only, and the overlay is click-through and never takes focus.
+Design rules: The overlay is click-through.
 
 The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored in `ThirdParty/`, Apache-2.0). Run the Host with `--gdi` to use the older GDI window instead. Everything (Host, Core, GameOffsets and plugins) targets .NET 10 (`net10.0-windows`).
 
@@ -85,8 +85,27 @@ and `GameHelper.RemoteObjects` (`GameHelperCore` with `GetLocalPlayerLife`/`GetL
 See `plugins/GameHelper2Demo` for a minimal template.
 
 ## RePoE PoE2 static data
-Run `scripts/update-repoe.ps1` to download `world_areas.json`, `base_items.json`, and `buffs.json` from `https://repoe-fork.github.io/poe2/` into `data/repoe/`.
+Run `scripts/update-repoe.ps1` to download `world_areas.json`, `base_items.json`, and `buffs.json` (plus optional `mods.json` and `stats.json`) from `https://repoe-fork.github.io/poe2/` into `data/repoe/`.
 The Host loads whichever files exist at startup via `RePoEData` (no network calls at runtime). Use `repoe`, `repoe area <id>`, `repoe item <metadataId>`, or `repoe buff <id>` in the console to inspect loaded entries.
+
+## PoE2 Schema v7 Structs & Readers
+`src/GameOffsets/Objects/FilesStructures/` includes typed PoE2 schema v7 layouts (`WorldAreaDatOffsets`, `BuffDefinitionsOffset`, `GrantedEffectsDatOffset`, `GrantedEffectsPerLevelDatOffset`, `ActiveSkillsDatOffset`, `StatsDatOffset`, `BaseItemTypesDatOffset`, `ModsDatOffset`) and generated enums (`PoE2SchemaEnums.cs`).
+- `WorldAreaReader` reads live `AreaLevel`, `IsMapArea`, `MaxLevel`, and `Hash16` from `WorldAreas.dat` (with RePoE fallback).
+- `Buffs.StatusEffects` reads live `DisplayName`, `Description`, `Invisible`, `Removable`, `CancelOnDeath`, `BuffLimit`, and `IsRecovery` from `BuffDefinitions.dat` (with RePoE fallback).
+- `Base.BaseItemType` reads typed `BaseItemTypes.dat` row metadata.
+- `Mods` and `ObjectMagicProperties` decode all 5 mod arrays (`Implicit`, `Explicit`, `Enchant`, `Hellscape`, `Crucible`) via `Mods.dat`.
+- `Actor.ActiveSkills` and `Actor.Cooldowns` read skill/granted-effect metadata and cooldown buckets (cached with a 4 ms TTL alongside `Buffs.StatusEffects`, `Stats.AllStats`, and `AllMods`).
+- `GameController` exposes safe tick-thread events: `AreaChanged`, `EntityAdded`, `EntityRemoved`, `PlayerLevelUp`, and `PlayerDied`.
+- `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults (`IsDisabled`, `ResetFaults`), and optional collectible `AssemblyLoadContext` loading (`LoadFromCollectible`).
+- Stateful / interactive plugin services (`PluginServices.cs`) are wired into `PluginContext` per plugin by `PluginLoader.CreatePluginContext`:
+  - `Storage` (`PluginStorage`) — sandboxed local storage under `data/plugin-storage/<plugin>/` with atomic writes, JSON helpers, and path-traversal guards.
+  - `Notifier` (`PluginNotifier`) — rate-limited audio/console alerts (`TryBeep`, `TrySystemAlert`, `Log`).
+  - `Http` (`PluginHttpClient`) — opt-in outbound HTTP helper populated when a plugin declares `PluginCapabilities.Network` (for webhooks, price-check APIs, or dashboards).
+- `UiElementReader` (plus `ExileCore2.PoEMemory.Element` and `GameHelper.RemoteObjects.UiElement`) includes `ReadChildByPath` / `GetChildByPath` and `FindChildByStringId`.
+
+## Offline Tests
+Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 88 `Marshal.OffsetOf` struct assertions, `RePoEData` loading, `OffsetStore` / `SettingsStore` round-trips, and `PluginLoader` fault isolation:
+    dotnet run --project tests/Poe2Overlay.Tests -c Release
 
 ## Plugin data folder
 Plugin settings and logs (for example `BuffList.json`) live in `data/` at the project root, not in the build output, so rebuilding
@@ -94,11 +113,15 @@ or deleting `bin/` never touches them. The Host finds the project root by walkin
 pass `--data <path>` or set the `POE2OVERLAY_DATA` environment variable. If no project root is found (for example a copied
 build folder), it falls back to a `data` folder next to the executable.
 
-## Debug console (read-only)
+## Debug console
     state                 game state, area, entity counts, area-change counter
     player                local player entity, its components, and vitals
     ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
     stats [max]           player stat key/value pairs
+    skills                local player Actor.ActiveSkills and cooldown buckets
+    mods [hexaddr]        BaseItemType and decoded mods on hovered entity (or by address)
+    plugins [reset <name>] list loaded plugins, metadata, and fault/disabled state (or re-enable one)
+    reloadoffsets         reload config/offsets.json at runtime without restarting
     serverdata            local player ServerData, inventories, and items (with RePoE, stack, charges)
     inventory [id]        same as serverdata, optionally filtered to one inventory id
     inspect <mode>        live component checks: worlditems | shrines | portals | actor | monoliths | doors

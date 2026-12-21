@@ -2,5 +2,10 @@
   "MenuKey": "Insert",
   "OverlayFps": 120,
   "KeepGuiOnTop": true,
-  "KeepPluginsOnTop": true
+  "KeepPluginsOnTop": true,
+  "SelectedTab": "",
+  "WindowX": 895,
+  "WindowY": 72,
+  "WindowWidth": 720,
+  "WindowHeight": 520
 }

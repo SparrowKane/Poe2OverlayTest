@@ -11,6 +11,10 @@ $files = @(
     "base_items.json",
     "buffs.json"
 )
+$optionalFiles = @(
+    "mods.json",
+    "stats.json"
+)
 
 New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 
@@ -19,6 +23,17 @@ foreach ($file in $files) {
     $dest = Join-Path $TargetDir $file
     Write-Host "Downloading $url -> $dest"
     Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+}
+
+foreach ($file in $optionalFiles) {
+    $url = "$baseUrl/$file"
+    $dest = Join-Path $TargetDir $file
+    try {
+        Write-Host "Downloading (optional) $url -> $dest"
+        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+    } catch {
+        Write-Warning "Skipping optional $file ($($_.Exception.Message))"
+    }
 }
 
 Write-Host "Done. Restart Poe2Overlay.Host to load updated RePoE data."

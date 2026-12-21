@@ -26,7 +26,7 @@ namespace GameOffsets.Objects.UiElement
         [FieldOffset(0x172)] public byte ScaleIndex; // root = 3, child of root = 3 and first child of that child = 2
 
         [FieldOffset(0x128)] public StdWString StringIdPtr;
-        // TODO: 0x08 byte gap....not sure what's there
+        // Unmapped gap between StringIdPtr (0x128, size 0x20 -> ends at 0x148) and Flags (0x168).
         // [FieldOffset(0x108)] public float Scale; // !!do not use this!!, this scale provided by game is wrong.
         [FieldOffset(0x168)] public uint Flags; // variable
 

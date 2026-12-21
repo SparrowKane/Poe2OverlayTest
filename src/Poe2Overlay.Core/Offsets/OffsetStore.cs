@@ -32,7 +32,7 @@ public sealed class OffsetFile
 /// </summary>
 public sealed class OffsetStore
 {
-    private readonly OffsetFile _file;
+    private volatile OffsetFile _file;
     private OffsetStore(OffsetFile file) => _file = file;
 
     public string ProcessName => _file.ProcessName;
@@ -66,6 +66,15 @@ public sealed class OffsetStore
         var file = JsonSerializer.Deserialize<OffsetFile>(json, new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip })
                    ?? throw new InvalidDataException("offsets.json is empty or invalid.");
         return new OffsetStore(file);
+    }
+
+    /// <summary>Reloads <paramref name="path"/> atomically into this store without restarting the Host.</summary>
+    public void Reload(string path)
+    {
+        var json = File.ReadAllText(path);
+        var file = JsonSerializer.Deserialize<OffsetFile>(json, new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip })
+                   ?? throw new InvalidDataException("offsets.json is empty or invalid.");
+        _file = file;
     }
 
     /// <summary>

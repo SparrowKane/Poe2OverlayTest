@@ -4,16 +4,9 @@
     using System.Runtime.InteropServices;
 
     /// <summary>
-    ///     Not sure the name of this structure. POE game uses it in a lot of different places
-    ///     it might be a stdbucket, std unordered_set or std_unordered_multiset.
-    ///     TODO: Create c++ HelloWorld program,
-    ///     Create these structures (name it var),
-    ///     Fill 1 value,
-    ///     Use cheat engine on that HelloWorld Program.
-    ///     HINT: use cout << &var << endl; to print memory address.
-    ///     NOTE: A reader function that uses this datastructure exists
-    ///     in SafeMemoryHandle class. If you modify this datastructure
-    ///     modify that function too.
+    ///     Hash-bucket container layout used by the game for lookup tables (e.g. file roots and component arrays).
+    ///     Layout: <see cref="Data"/> (<c>0x00</c>), <see cref="Index"/> (<c>0x18</c>),
+    ///     <see cref="Capacity"/> (<c>0x30</c>), and <see cref="MaxLoadFactor"/> (<c>0x38</c>). Total size: <c>0x40</c>.
     /// </summary>
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct StdBucket

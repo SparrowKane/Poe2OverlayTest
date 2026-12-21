@@ -18,6 +18,9 @@ public class ExileCore2DemoSettings : ISettings
 {
     public ToggleNode Enable { get; set; } = new ToggleNode(false);
 
+    [Menu("Show panel", "Also switched by the toggle overlay key.")]
+    public ToggleNode PanelVisible { get; set; } = new ToggleNode(true);
+
     [Menu("Toggle overlay key", "Optional hotkey to hide or show the demo panel without disabling the plugin.")]
     public HotkeyNode TogglePanelKey { get; set; } = new HotkeyNode(Keys.None);
 
@@ -51,7 +54,6 @@ public class ExileCore2Demo : BaseSettingsPlugin<ExileCore2DemoSettings>
     private string _areaName = "";
     private bool _areaValid;
     private bool _loaded;
-    private bool _panelVisible = true;
     private volatile string _vitalsLine = "";
     private volatile string _summaryLine = "";
     private volatile string _rarityLine = "";
@@ -93,7 +95,7 @@ public class ExileCore2Demo : BaseSettingsPlugin<ExileCore2DemoSettings>
         if (!_loaded) return;
 
         if (Settings.TogglePanelKey.Value != Keys.None && Settings.TogglePanelKey.PressedOnce())
-            _panelVisible = !_panelVisible;
+            Settings.PanelVisible.Value = !Settings.PanelVisible.Value;
 
         if (Settings.ShowPlayerVitals && LocalPlayer is { } player && player.TryGetComponent<Life>(out var life))
         {
@@ -111,7 +113,7 @@ public class ExileCore2Demo : BaseSettingsPlugin<ExileCore2DemoSettings>
 
     public override void Render()
     {
-        if (!_loaded || !_panelVisible) return;
+        if (!_loaded || !Settings.PanelVisible) return;
 
         var lines = new List<string>(3) { _summaryLine };
         if (Settings.ShowRarityBreakdown && _rarityLine.Length > 0) lines.Add(_rarityLine);

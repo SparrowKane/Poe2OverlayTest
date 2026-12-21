@@ -142,6 +142,13 @@ public sealed class ObjectMagicProperties : EntityComponent
 
     public CoreComponents.ObjectMagicProperties Core => _core;
     public MonsterRarity Rarity => MonsterRarityMap.From(_core.Rarity);
+    public IReadOnlyList<CoreComponents.ItemMod> ImplicitMods => _core.ImplicitMods;
+    public IReadOnlyList<CoreComponents.ItemMod> ExplicitMods => _core.ExplicitMods;
+    public IReadOnlyList<CoreComponents.ItemMod> EnchantMods => _core.EnchantMods;
+    public IReadOnlyList<CoreComponents.ItemMod> HellscapeMods => _core.HellscapeMods;
+    public IReadOnlyList<CoreComponents.ItemMod> CrucibleMods => _core.CrucibleMods;
+    public IReadOnlyList<CoreComponents.ItemMod> AllMods => _core.AllMods;
+    public IReadOnlyList<CoreComponents.ItemMod> GetMods(CoreComponents.ModCategory category) => _core.GetMods(category);
 }
 
 public sealed class Mods : EntityComponent
@@ -158,6 +165,14 @@ public sealed class Mods : EntityComponent
 
     public CoreComponents.Mods Core => _core;
     public MonsterRarity ItemRarity => MonsterRarityMap.From(_core.Rarity);
+    public IReadOnlyList<CoreComponents.ItemMod> ImplicitMods => _core.ImplicitMods;
+    public IReadOnlyList<CoreComponents.ItemMod> ExplicitMods => _core.ExplicitMods;
+    public IReadOnlyList<CoreComponents.ItemMod> EnchantMods => _core.EnchantMods;
+    public IReadOnlyList<CoreComponents.ItemMod> HellscapeMods => _core.HellscapeMods;
+    public IReadOnlyList<CoreComponents.ItemMod> CrucibleMods => _core.CrucibleMods;
+    public IReadOnlyList<CoreComponents.ItemMod> ItemMods => _core.AllMods;
+    public IReadOnlyList<CoreComponents.ItemMod> AllMods => _core.AllMods;
+    public IReadOnlyList<CoreComponents.ItemMod> GetMods(CoreComponents.ModCategory category) => _core.GetMods(category);
 }
 
 public sealed class Player : EntityComponent
@@ -194,6 +209,7 @@ public sealed class Base : EntityComponent
     public string Name => _core.Name;
     public string DisplayName => _core.DisplayName;
     public string MetadataId => _core.MetadataId;
+    public CoreComponents.BaseItemTypeInfo? BaseItemType => _core.BaseItemType;
     public RePoEBaseItem? RePoEItem => _core.RePoEItem;
 }
 
@@ -314,6 +330,10 @@ public sealed class Actor : EntityComponent
     public int AnimationId => _core.AnimationId;
     public int ActiveSkillCount => _core.ActiveSkillCount;
     public int CooldownCount => _core.CooldownCount;
+    public IReadOnlyList<CoreComponents.ActiveSkillInfo> ActiveSkills => _core.ActiveSkills;
+    public IReadOnlyList<CoreComponents.SkillCooldownInfo> Cooldowns => _core.Cooldowns;
+    public CoreComponents.SkillCooldownInfo? GetCooldown(int activeSkillsDatId) => _core.GetCooldown(activeSkillsDatId);
+    public CoreComponents.ActiveSkillInfo? GetSkill(string skillIdOrName) => _core.GetSkill(skillIdOrName);
     public IReadOnlyList<DeployedEntityStructure> DeployedEntities => _core.DeployedEntities;
 }
 

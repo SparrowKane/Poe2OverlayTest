@@ -1,0 +1,7 @@
+{
+  "Enable": true,
+  "Radius": 40,
+  "Spacing": 2,
+  "ShowWalkable": true,
+  "ShowBlocked": true
+}

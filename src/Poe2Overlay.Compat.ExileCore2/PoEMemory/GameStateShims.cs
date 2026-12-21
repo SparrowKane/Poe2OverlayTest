@@ -45,6 +45,12 @@ public sealed class IngameData
     public nint CurrentAreaAddress => _core.Area?.AreaInstance ?? 0;
     public AreaInstance CurrentArea => new(_core.Area, _core.AreaChangeCount, _core.WorldArea);
     public ServerDataSnapshot? ServerData => _core.ServerData;
+    public ServerData? ServerDataWrapper => _core.ServerData is { } sd ? new ServerData(sd) : null;
+    public IReadOnlyList<Inventory> PlayerInventories =>
+        _core.ServerData is { } sd ? sd.Inventories.Select(static i => new Inventory(i)).ToList() : Array.Empty<Inventory>();
+    public Inventory? GetInventory(int inventoryId) =>
+        _core.ServerData?.GetInventory(inventoryId) is { } inv ? new Inventory(inv) : null;
+    public Inventory? GetInventory(InventoryId id) => GetInventory((int)id);
     public IReadOnlyList<Entity> EntityList => _core.EntityList.Select(Entity.From).ToList();
     public TerrainData? Terrain => _core.Terrain;
 
@@ -57,6 +63,11 @@ public sealed class IngameData
 
     public IEnumerable<Entity> GetEntitiesByType(EntityType type) =>
         _core.EntityList.Where(e => e.IsValid && EntityTypeMap.From(e.Kind) == type).Select(Entity.From);
+
+    public IEnumerable<Entity> GetEntitiesByMetadata(string pathSubstring) =>
+        _core.EntityList
+            .Where(e => e.IsValid && e.Path.Contains(pathSubstring, StringComparison.OrdinalIgnoreCase))
+            .Select(Entity.From);
 }
 
 /// <summary>ExileCore2-style wrapper around known in-game UI panel snapshots.</summary>
@@ -83,6 +94,26 @@ public sealed class IngameUIElements
     public UiElementInfo? MapParent => Get(UiNames.MapParent);
     public UiElementInfo? MiniMap => Get(UiNames.MiniMap);
     public UiElementInfo? LargeMapPanel => Get(UiNames.LargeMap);
+
+    public Element? ChatElement => GetElement(UiNames.Chat);
+    public Element? LeftPanelElement => GetElement(UiNames.LeftPanel);
+    public Element? RightPanelElement => GetElement(UiNames.RightPanel);
+    public Element? PassiveSkillTreeElement => GetElement(UiNames.PassiveTree);
+    public Element? AtlasSkillsElement => GetElement(UiNames.AtlasSkills);
+    public Element? WorldMapElement => GetElement(UiNames.WorldMap);
+    public Element? MapParentElement => GetElement(UiNames.MapParent);
+    public Element? MiniMapElement => GetElement(UiNames.MiniMap);
+    public Element? LargeMapElement => GetElement(UiNames.LargeMap);
+    public Element? GemCuttingElement => GetElement(UiNames.GemCutting);
+    public Element? SupportGemCuttingElement => GetElement(UiNames.SupportGemCutting);
+    public Element? GenericItemContainerElement => GetElement(UiNames.GenericItemContainer);
+
+    public bool IsChatOpen => IsOpen(UiNames.Chat);
+    public bool IsLargeMapOpen => IsOpen(UiNames.LargeMap);
+    public bool IsMiniMapOpen => IsOpen(UiNames.MiniMap);
+    public bool IsPassiveTreeOpen => IsOpen(UiNames.PassiveTree);
+    public bool IsAtlasSkillsOpen => IsOpen(UiNames.AtlasSkills);
+    public bool IsWorldMapOpen => IsOpen(UiNames.WorldMap);
 
     public bool IsAnyPanelOpen =>
         IsOpen(UiNames.LeftPanel) || IsOpen(UiNames.RightPanel) ||
@@ -137,7 +168,9 @@ public sealed class TheGame
 
     public IngameState IngameState { get; }
     public bool IsGameRunning => _core.IsInGame || _core.Status == "ok";
+    public bool IsInGame => _core.IsInGame;
     public int AreaChangeCount => _core.AreaChangeCount;
+    public string Status => _core.Status;
 }
 
 /// <summary>ExileCore2-style wrapper for entity list queries.</summary>
@@ -147,14 +180,28 @@ public sealed class EntityListWrapper
 
     internal EntityListWrapper(CoreGameController core) => _core = core;
 
+    public Entity? Player => _core.Player is { } p ? Entity.From(p) : null;
+
     public IReadOnlyList<Entity> OnlyValidEntities =>
         _core.EntityList.Where(e => e.IsValid).Select(Entity.From).ToList();
 
     public IReadOnlyList<Entity> Entities =>
         _core.EntityList.Select(Entity.From).ToList();
 
+    public Entity? GetEntityById(uint id)
+    {
+        foreach (var e in _core.EntityList)
+            if (e.Id == id) return Entity.From(e);
+        return null;
+    }
+
     public IEnumerable<Entity> GetEntitiesByType(EntityType type) =>
         _core.EntityList.Where(e => e.IsValid && EntityTypeMap.From(e.Kind) == type).Select(Entity.From);
+
+    public IEnumerable<Entity> GetEntitiesByMetadata(string pathSubstring) =>
+        _core.EntityList
+            .Where(e => e.IsValid && e.Path.Contains(pathSubstring, StringComparison.OrdinalIgnoreCase))
+            .Select(Entity.From);
 
     public IReadOnlyDictionary<EntityType, List<Entity>> ValidEntitiesByType
     {

@@ -18,7 +18,9 @@ public sealed class WorldArea
     public string RawName { get; init; } = "";
     public int Act { get; init; }
     public int AreaLevel { get; init; }
+    public int MaxLevel { get; init; }
     public bool IsTown { get; init; }
+    public bool IsMapArea { get; init; }
     public bool HasWaypoint { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
     public bool IsKnown => Id.Length > 0;
@@ -44,7 +46,9 @@ public sealed class AreaInstance
                 RawName = worldArea.Name,
                 Act = worldArea.Act,
                 AreaLevel = worldArea.AreaLevel,
+                MaxLevel = worldArea.MaxLevel,
                 IsTown = worldArea.IsTown,
+                IsMapArea = worldArea.IsMapArea,
                 HasWaypoint = worldArea.HasWaypoint,
                 Tags = worldArea.Tags ?? Array.Empty<string>(),
             };
@@ -119,4 +123,67 @@ public sealed class Entity
     public float DistanceTo(Entity other) => Core.DistanceTo(other.Core);
 
     public override string ToString() => Core.ToString();
+}
+
+/// <summary>ExileCore2-shaped wrapper around one item inside a player inventory or flask slot.</summary>
+public sealed class InventoryItem
+{
+    internal InventoryItem(InventoryItemInfo core) => Core = core;
+
+    public InventoryItemInfo Core { get; }
+    public nint Address => Core.Address;
+    public nint ItemEntityAddress => Core.ItemEntityAddress;
+    public int InventPosX => Core.SlotX;
+    public int InventPosY => Core.SlotY;
+    public int ItemWidth => Core.Width;
+    public int ItemHeight => Core.Height;
+    public string Path => Core.Path;
+    public string DisplayName => Core.DisplayName;
+    public int StackSize => Core.StackSize;
+    public int Charges => Core.Charges;
+    public int ChargesPerUse => Core.ChargesPerUse;
+    public RePoEBaseItem? RePoE => Core.RePoE;
+}
+
+/// <summary>ExileCore2-shaped wrapper around a player inventory container.</summary>
+public sealed class Inventory
+{
+    private IReadOnlyList<InventoryItem>? _items;
+
+    internal Inventory(InventoryInfo core) => Core = core;
+
+    public InventoryInfo Core { get; }
+    public int InventoryId => Core.InventoryId;
+    public nint Address => Core.Address;
+    public int Columns => Core.Columns;
+    public int Rows => Core.Rows;
+    public int W => Core.Columns;
+    public int H => Core.Rows;
+    public int ServerRequestCounter => Core.ServerRequestCounter;
+    public IReadOnlyList<InventoryItem> InventorySlotItems =>
+        _items ??= Core.Items.Select(static i => new InventoryItem(i)).ToList();
+    public IReadOnlyList<InventoryItem> Items => InventorySlotItems;
+}
+
+/// <summary>ExileCore2-shaped wrapper around <see cref="ServerDataSnapshot"/>.</summary>
+public sealed class ServerData
+{
+    private IReadOnlyList<Inventory>? _inventories;
+
+    internal ServerData(ServerDataSnapshot core) => Core = core;
+
+    public ServerDataSnapshot Core { get; }
+    public nint Address => Core.Address;
+    public nint PlayerServerDataAddress => Core.PlayerServerDataAddress;
+    public IReadOnlyList<Inventory> PlayerInventories =>
+        _inventories ??= Core.Inventories.Select(static inv => new Inventory(inv)).ToList();
+
+    public Inventory? GetInventory(int inventoryId)
+    {
+        foreach (var inv in PlayerInventories)
+            if (inv.InventoryId == inventoryId) return inv;
+        return null;
+    }
+
+    public Inventory? GetInventory(InventoryId id) => GetInventory((int)id);
 }

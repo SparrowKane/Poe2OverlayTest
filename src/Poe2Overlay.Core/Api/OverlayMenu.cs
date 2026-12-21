@@ -19,6 +19,13 @@ public sealed class CoreSettings
 
     [Menu("Keep plugins visible unfocused", "Keep plugin overlays and on-screen drawings visible even when the game is not in focus.")]
     public ToggleNode KeepPluginsOnTop { get; set; } = new(false);
+
+    // Remembered window state. Plain properties are saved but not drawn in the menu.
+    public string SelectedTab { get; set; } = ""; // plugin name, or empty for the Settings tab
+    public float WindowX { get; set; } = 60;
+    public float WindowY { get; set; } = 60;
+    public float WindowWidth { get; set; } = 720;
+    public float WindowHeight { get; set; } = 520;
 }
 
 /// <summary>Draws one ImGui window with a section per plugin that implements <see cref="ISettingsPlugin"/>.</summary>
@@ -62,27 +69,70 @@ public sealed class OverlayMenu
         PollHotkey();
         if (!_open) return;
 
-        ImGui.SetNextWindowPos(new Vector2(60, 60), ImGuiCond.FirstUseEver);
-        ImGui.SetNextWindowSize(new Vector2(480, 520), ImGuiCond.FirstUseEver);
+        // Once: our saved values win over imgui.ini at start-up; afterwards the user moves the window freely.
+        ImGui.SetNextWindowPos(new Vector2(_core.WindowX, _core.WindowY), ImGuiCond.Once);
+        ImGui.SetNextWindowSize(new Vector2(_core.WindowWidth, _core.WindowHeight), ImGuiCond.Once);
         var open = true;
         if (ImGui.Begin("Poe2Overlay", ref open))
         {
-            if (ImGui.CollapsingHeader("Settings", ImGuiTreeNodeFlags.DefaultOpen))
+            var position = ImGui.GetWindowPos();
+            var size = ImGui.GetWindowSize();
+            (_core.WindowX, _core.WindowY, _core.WindowWidth, _core.WindowHeight) = (position.X, position.Y, size.X, size.Y);
+
+            var settingsPlugins = _plugins().OfType<ISettingsPlugin>().ToList();
+            // A saved tab whose plugin is missing shows Settings, but is kept for when the plugin returns.
+            var activePlugin = settingsPlugins.FirstOrDefault(p => string.Equals(p.Name, _core.SelectedTab, StringComparison.Ordinal));
+
+            // Left sidebar: Settings tab, separator, then plugin tabs (ExileApi style).
+            if (ImGui.BeginChild("##sidebar", new Vector2(180, 0), ImGuiChildFlags.Borders))
             {
-                ImGui.PushID("core");
-                SettingsUi.Draw(_core);
-                ImGui.TextDisabled($"Overlay is running at {ImGui.GetIO().Framerate:0} FPS");
-                ImGui.PopID();
+                if (ImGui.Selectable("Settings##tab_core", activePlugin is null))
+                    _core.SelectedTab = "";
+
+                if (settingsPlugins.Count > 0)
+                {
+                    ImGui.Spacing();
+                    ImGui.Separator();
+                    ImGui.Spacing();
+
+                    foreach (var sp in settingsPlugins)
+                    {
+                        var selected = string.Equals(_core.SelectedTab, sp.Name, StringComparison.Ordinal);
+                        if (ImGui.Selectable($"{sp.Name}##tab_{sp.Name}", selected))
+                            _core.SelectedTab = sp.Name;
+                    }
+                }
             }
-            foreach (var plugin in _plugins())
+            ImGui.EndChild();
+
+            ImGui.SameLine();
+
+            // Right pane: active tab's settings.
+            if (ImGui.BeginChild("##content", Vector2.Zero, ImGuiChildFlags.Borders))
             {
-                if (plugin is not ISettingsPlugin sp) continue;
-                if (!ImGui.CollapsingHeader(sp.Name)) continue;
-                ImGui.PushID(sp.Name);
-                try { sp.DrawSettings(); }
-                catch (Exception ex) { ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"Settings error: {ex.Message}"); }
-                ImGui.PopID();
+                if (activePlugin is null)
+                {
+                    ImGui.TextUnformatted("Settings");
+                    ImGui.Separator();
+                    ImGui.Spacing();
+                    ImGui.PushID("core");
+                    SettingsUi.Draw(_core);
+                    ImGui.Spacing();
+                    ImGui.TextDisabled($"Overlay is running at {ImGui.GetIO().Framerate:0} FPS");
+                    ImGui.PopID();
+                }
+                else
+                {
+                    ImGui.TextUnformatted(activePlugin.Name);
+                    ImGui.Separator();
+                    ImGui.Spacing();
+                    ImGui.PushID(activePlugin.Name);
+                    try { activePlugin.DrawSettings(); }
+                    catch (Exception ex) { ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"Settings error: {ex.Message}"); }
+                    ImGui.PopID();
+                }
             }
+            ImGui.EndChild();
         }
         ImGui.End();
 
@@ -92,7 +142,7 @@ public sealed class OverlayMenu
     public void SaveAll()
     {
         SettingsStore.Save(_core, _corePath, _log);
-        foreach (var plugin in _plugins())
+        foreach (var plugin in _plugins().ToArray())
             if (plugin is ISettingsPlugin sp)
                 try { sp.SaveSettings(); } catch (Exception ex) { _log($"[menu] saving {sp.Name} failed: {ex.Message}"); }
     }

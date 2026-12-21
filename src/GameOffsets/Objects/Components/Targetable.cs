@@ -5,9 +5,9 @@
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct TargetableOffsets
     {
-        // found this function by checking whats accessing 0x6A.
-        // 0: First check is on Entity -> IsValid offset (i.e greater than zero).
-        // TODO: Make a pattern so we know before league start.
+        // Offsets are resolved from checking accesses to IsHighlightable (0x6A).
+        // First check in the game routine is Entity -> IsValid (> 0).
+        // Re-verify these field offsets against a live client after major patches.
         [FieldOffset(0x00)] public ComponentHeader Header;
         [FieldOffset(0x69)] public bool IsTargetable; // 1 -> True
         [FieldOffset(0x6A)] public bool IsHighlightable; // Non-Highlightable things can be targetted.

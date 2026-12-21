@@ -21,8 +21,26 @@ public sealed record AreaSummary(nint AreaInstance, int Level, uint Hash);
 public enum BuffSource { Unknown, Self, Other, Mixed }
 
 /// <summary>
+/// Classification of the raw <c>BuffDefinitionsOffset.BuffType</c> byte (corresponds to <c>BuffDefinitions.BuffCategory</c>
+/// in PoE2's dat schema). Cross-referenced 100% against <c>data/repoe/buffs.json</c> across all 27 live-observed player
+/// and monster effects:
+/// 1 = Buff (all matched RePoE category "Buff", e.g. forged_in_flame, minion_resummon_timer),
+/// 2 = Debuff (all matched RePoE category "Debuff", e.g. ignited, bleeding, poison, mud_slow, caustic_cloud),
+/// 4 = Flask (all matched RePoE category "Flask", e.g. flask_effect_life, flask_effect_mana),
+/// 18 = Internal (all matched RePoE category None / uncategorized, e.g. sprint/stun tracking, grace_period, track_movement).
+/// </summary>
+public enum BuffKind : byte
+{
+    Unknown = 0,
+    Buff = 1,
+    Debuff = 2,
+    Flask = 4,
+    Internal = 18,
+}
+
+/// <summary>
 /// One active buff or debuff. Name is the game's internal id, not the text shown in game.
-/// BuffType is the raw type byte from the buff definition (4 = flask; 1, 2 and 18 are seen but not fully mapped yet).
+/// BuffType is the raw type byte from the buff definition (classified by <see cref="Kind"/>).
 /// RawStage is the effect's raw stage value (meaning depends on the effect). FlaskSlot is 0-4 for a flask effect
 /// applied by the player, otherwise -1. Source says whether the player or something else applied it
 /// (Mixed when same-named effects from different sources were merged).
@@ -32,7 +50,13 @@ public enum BuffSource { Unknown, Self, Other, Mixed }
 /// </summary>
 public sealed record BuffInfo(
     string Name, float TimeLeft, float TotalTime, int Stacks, bool IsFlask, byte BuffType = 0,
-    uint RawStage = 0, short FlaskSlot = -1, BuffSource Source = BuffSource.Unknown, int Entries = 1);
+    uint RawStage = 0, short FlaskSlot = -1, BuffSource Source = BuffSource.Unknown, int Entries = 1)
+{
+    public BuffKind Kind => Enum.IsDefined(typeof(BuffKind), BuffType) ? (BuffKind)BuffType : BuffKind.Unknown;
+    public bool IsBuff => Kind == BuffKind.Buff;
+    public bool IsDebuff => Kind == BuffKind.Debuff;
+    public bool IsInternal => Kind == BuffKind.Internal;
+}
 
 /// <summary>
 /// Walks the game's own pointer chain, read-only:
@@ -166,12 +190,14 @@ public sealed class GameReader
     }
 
     // offsets.json wins; otherwise GH2's pattern of the same name from GameOffsets.
+    // Ignore spaces and casing so "GameStates" matches GH2's "Game States" (and "FileRoot" matches "File Root").
     private SignatureEntry? FindSignature(string name)
     {
         if (_off.Signature(name) is { } own) return own;
+        var normalized = name.Replace(" ", "");
         foreach (var p in GameOffsets.StaticOffsetsPatterns.Patterns)
         {
-            if (p.Name != name) continue;
+            if (!string.Equals(p.Name.Replace(" ", ""), normalized, StringComparison.OrdinalIgnoreCase)) continue;
             return new SignatureEntry
             {
                 Pattern = string.Join(' ', p.Data.Select((b, i) => p.Mask[i] ? b.ToString("X2") : "??")),

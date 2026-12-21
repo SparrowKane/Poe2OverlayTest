@@ -37,6 +37,20 @@ public sealed record RePoEBuff(
     string Visuals = "",
     int StackLimit = 0);
 
+public sealed record RePoEMod(
+    string Id,
+    string Name,
+    string Domain,
+    string GenerationType,
+    int RequiredLevel,
+    IReadOnlyList<string> Stats);
+
+public sealed record RePoEStat(
+    string Id,
+    bool IsLocal,
+    bool IsVirtual,
+    string Semantic = "");
+
 /// <summary>
 /// Offline-first loader for RePoE PoE2 JSON exports placed in <c>data/repoe/</c>
 /// (see <c>scripts/update-repoe.ps1</c>). Never makes network requests at runtime.
@@ -52,9 +66,17 @@ public static class RePoEData
     private static volatile IReadOnlyDictionary<string, RePoEBuff> _buffs =
         new Dictionary<string, RePoEBuff>(StringComparer.OrdinalIgnoreCase);
 
+    private static volatile IReadOnlyDictionary<string, RePoEMod> _mods =
+        new Dictionary<string, RePoEMod>(StringComparer.OrdinalIgnoreCase);
+
+    private static volatile IReadOnlyDictionary<string, RePoEStat> _stats =
+        new Dictionary<string, RePoEStat>(StringComparer.OrdinalIgnoreCase);
+
     public static IReadOnlyDictionary<string, RePoEWorldArea> WorldAreas => _worldAreas;
     public static IReadOnlyDictionary<string, RePoEBaseItem> BaseItems => _baseItems;
     public static IReadOnlyDictionary<string, RePoEBuff> Buffs => _buffs;
+    public static IReadOnlyDictionary<string, RePoEMod> Mods => _mods;
+    public static IReadOnlyDictionary<string, RePoEStat> Stats => _stats;
 
     public static bool TryGetWorldArea(string id, out RePoEWorldArea area) =>
         _worldAreas.TryGetValue(id, out area!);
@@ -64,6 +86,12 @@ public static class RePoEData
 
     public static bool TryGetBuff(string buffId, out RePoEBuff buff) =>
         _buffs.TryGetValue(buffId, out buff!);
+
+    public static bool TryGetMod(string modId, out RePoEMod mod) =>
+        _mods.TryGetValue(modId, out mod!);
+
+    public static bool TryGetStat(string statId, out RePoEStat stat) =>
+        _stats.TryGetValue(statId, out stat!);
 
     public static bool TryFindBaseItemByName(string name, out RePoEBaseItem item)
     {
@@ -115,6 +143,12 @@ public static class RePoEData
 
         var buffsPath = Path.Combine(repoeDirectory, "buffs.json");
         if (File.Exists(buffsPath)) LoadBuffs(buffsPath, log);
+
+        var modsPath = Path.Combine(repoeDirectory, "mods.json");
+        if (File.Exists(modsPath)) LoadMods(modsPath, log);
+
+        var statsPath = Path.Combine(repoeDirectory, "stats.json");
+        if (File.Exists(statsPath)) LoadStats(statsPath, log);
     }
 
     private static void LoadWorldAreas(string path, Action<string>? log)
@@ -223,6 +257,81 @@ public static class RePoEData
 
             _buffs = dict;
             log?.Invoke($"[repoe] loaded {dict.Count} buffs from {Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[repoe] could not read {path}: {ex.Message}");
+        }
+    }
+
+    private static void LoadMods(string path, Action<string>? log)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+
+            var dict = new Dictionary<string, RePoEMod>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                var el = prop.Value;
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                var statIds = new List<string>();
+                if (el.TryGetProperty("stats", out var statsArr) && statsArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in statsArr.EnumerateArray())
+                    {
+                        if (s.ValueKind == JsonValueKind.Object)
+                        {
+                            var sid = GetString(s, "id");
+                            if (sid.Length > 0) statIds.Add(sid);
+                        }
+                        else if (s.ValueKind == JsonValueKind.String && s.GetString() is { Length: > 0 } str)
+                        {
+                            statIds.Add(str);
+                        }
+                    }
+                }
+
+                dict[prop.Name] = new RePoEMod(
+                    Id: prop.Name,
+                    Name: GetString(el, "name"),
+                    Domain: GetString(el, "domain"),
+                    GenerationType: GetString(el, "generation_type"),
+                    RequiredLevel: GetInt(el, "required_level"),
+                    Stats: statIds);
+            }
+
+            _mods = dict;
+            log?.Invoke($"[repoe] loaded {dict.Count} mods from {Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[repoe] could not read {path}: {ex.Message}");
+        }
+    }
+
+    private static void LoadStats(string path, Action<string>? log)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+
+            var dict = new Dictionary<string, RePoEStat>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                var el = prop.Value;
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                dict[prop.Name] = new RePoEStat(
+                    Id: prop.Name,
+                    IsLocal: GetBool(el, "is_local"),
+                    IsVirtual: GetBool(el, "is_virtual"),
+                    Semantic: GetString(el, "semantic"));
+            }
+
+            _stats = dict;
+            log?.Invoke($"[repoe] loaded {dict.Count} stats from {Path.GetFileName(path)}");
         }
         catch (Exception ex)
         {

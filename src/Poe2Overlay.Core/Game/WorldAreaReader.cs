@@ -14,7 +14,10 @@ public sealed record WorldAreaInfo(
     bool IsTown,
     bool HasWaypoint,
     int AreaLevel = 0,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    bool IsMapArea = false,
+    int MaxLevel = 0,
+    ushort Hash16 = 0);
 
 /// <summary>
 /// Reads the current area's <see cref="WorldAreaDatOffsets"/> row using GH2's typed structs.
@@ -58,16 +61,19 @@ public static class WorldAreaReader
         var act = row.Act;
         var isTown = row.IsTown;
         var hasWaypoint = row.HasWaypoint;
-        var areaLevel = 0;
+        var areaLevel = row.AreaLevel is > 0 and <= 200 ? row.AreaLevel : 0;
+        var isMapArea = row.IsMapArea;
+        var maxLevel = row.MaxLevel is > 0 and <= 200 ? row.MaxLevel : 0;
+        var hash16 = row.Hash16;
         IReadOnlyList<string>? tags = null;
         if (RePoEData.TryGetWorldArea(id, out var repoe))
         {
             if (name.Length == 0 && repoe.Name.Length > 0) name = repoe.Name;
-            areaLevel = repoe.AreaLevel;
+            if (areaLevel == 0) areaLevel = repoe.AreaLevel;
             tags = repoe.Tags;
         }
 
-        return new WorldAreaInfo(id, name, act, isTown, hasWaypoint, areaLevel, tags);
+        return new WorldAreaInfo(id, name, act, isTown, hasWaypoint, areaLevel, tags, isMapArea, maxLevel, hash16);
     }
 
     private static bool IsValidText(string text)
