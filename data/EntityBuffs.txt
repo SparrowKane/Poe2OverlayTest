@@ -1,0 +1,19 @@
+time	effect	buffType	duration	stacks	source	monster	rarity	hovered
+2026-12-21 01:11:28	bleeding	2	timed	1	Player	Metadata/Monsters/Wolves/RottenWolf1_	Normal	yes
+2026-12-21 01:11:28	track_movement	18	timed	1	Other	Metadata/Monsters/Wolves/RottenWolf1_	Normal	yes
+2026-12-21 01:11:28	bleeding_moving	2	timed	1	Unknown	Metadata/Monsters/Wolves/RottenWolf1_	Normal	yes
+2026-12-21 01:11:30	flammability_ignite_chance_buildup	2	timed	41	Unknown	Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonWarriorPlayerSummoned	Normal	no
+2026-12-21 01:11:36	flammability_ignite_chance_buildup	2	timed	100	Unknown	Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned	Normal	no
+2026-12-21 01:11:36	ignited	2	timed	1	Other	Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned	Normal	no
+2026-12-21 01:11:36	visual_burnt_death	18	timed	1	Unknown	Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned	Normal	no
+2026-12-21 01:11:38	hag_revive	18	timed	1	Unknown	Metadata/Monsters/Urchins/MeleeUrchin1	Normal	no
+2026-12-21 01:11:42	was_just_heavy_stunned	18	timed	1	Unknown	Metadata/Monsters/Urchins/MeleeUrchin1	Normal	yes
+2026-12-21 01:11:49	monster_ambling_movespeed_buff	18	timed	1	Unknown	Metadata/Monsters/Hags/UrchinHag1	Normal	yes
+2026-12-21 01:11:51	bleeding	2	timed	1	Player	Metadata/Monsters/Urchins/SlingUrchin1	Normal	no
+2026-12-21 01:11:51	track_movement	18	timed	1	Other	Metadata/Monsters/Urchins/SlingUrchin1	Normal	no
+2026-12-21 01:11:51	monster_ambling_movespeed_buff	18	timed	1	Unknown	Metadata/Monsters/Urchins/SlingUrchin1	Normal	no
+2026-12-21 01:11:53	flammability_ignite_chance_buildup	2	timed	49	Unknown	Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned	Normal	no
+2026-12-21 01:12:00	bleeding	2	timed	1	Player	Metadata/Monsters/Hags/UrchinHag1	Normal	yes
+2026-12-21 01:12:00	track_movement	18	timed	1	Other	Metadata/Monsters/Hags/UrchinHag1	Normal	yes
+2026-12-21 01:12:00	bleeding_moving	2	timed	1	Unknown	Metadata/Monsters/Hags/UrchinHag1	Normal	yes
+2026-12-21 01:12:07	monster_ambling_movespeed_buff	18	timed	1	Unknown	Metadata/Monsters/Wolves/RottenWolf1_	Normal	no

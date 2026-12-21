@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    Shared settings for every project in the solution (Host, Core, GameOffsets, ThirdParty and plugins).
+    To move to another .NET version, change Poe2Tfm here; the plugins' CopyToHost target reads it too.
+    A project can still override any of these in its own csproj (GameOffsets and ClickableTransparentOverlay do).
+  -->
+  <PropertyGroup>
+    <Poe2Tfm>net10.0-windows</Poe2Tfm>
+    <TargetFramework>$(Poe2Tfm)</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>

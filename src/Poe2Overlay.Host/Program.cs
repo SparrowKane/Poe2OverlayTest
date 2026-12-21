@@ -41,6 +41,7 @@ reader.EnsureResolved();
 
 var tracker = new PlayerTracker(reader, Console.WriteLine);
 var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, Console.WriteLine);
+Poe2Overlay.Core.Entities.Components.StatNames.TryLoad(Path.Combine(dataDirectory, "stat_names.json"), Console.WriteLine);
 var ctx = new PluginContext
 {
     Memory = memory,
@@ -81,6 +82,8 @@ void RunCommands()
                 case "state": StateCommand(); break;
                 case "player": PlayerCommand(); break;
                 case "buffs": BuffsCommand(); break;
+                case "ebuffs": EntityBuffsCommand(parts); break;
+                case "stats": StatsCommand(parts); break;
                 case "entities": EntitiesCommand(parts); break;
                 case "heapscan": HeapScanCommand(); break;
                 case "unique": UniqueCommand(parts); break;
@@ -95,7 +98,7 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base\n" +
+    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
 string Rva(nint address)
@@ -142,6 +145,38 @@ void BuffsCommand()
     Console.WriteLine($"{buffs.Count} active effects:");
     foreach (var b in buffs)
         Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks} ({b.Entries} {(b.Entries == 1 ? "entry" : "entries")})   type {b.BuffType}   stage {b.RawStage}   source {b.Source}{(b.IsFlask ? $"   flask slot {b.FlaskSlot}" : "")}");
+}
+
+// Buffs of one entity: the hovered one by default, or any entity address from the entities command.
+void EntityBuffsCommand(string[] parts)
+{
+    var wanted = parts.Length > 1 ? (nint)Convert.ToInt64(parts[1].Replace("0x", ""), 16) : controller.HoveredEntity?.Address ?? 0;
+    if (wanted == 0) { Console.WriteLine("Hover an entity in game, or pass its address (see the entities command)."); return; }
+    var entity = controller.EntityList.FirstOrDefault(e => e.Address == wanted);
+    if (entity is null) { Console.WriteLine($"No awake entity at 0x{wanted:X}."); return; }
+    var buffs = entity.GetComponent<Poe2Overlay.Core.Entities.Components.Buffs>();
+    if (buffs is null) { Console.WriteLine($"{entity.Path} has no Buffs component."); return; }
+    var list = buffs.StatusEffects;
+    Console.WriteLine($"{entity.Path}: {list.Count} effects");
+    foreach (var b in list)
+        Console.WriteLine($"  {b.Name,-40} left {Seconds(b.TimeLeft),8}   total {Seconds(b.TotalTime),8}   x{b.Stacks}   type {b.BuffType}   stage {b.RawStage}   source id {b.SourceEntityId}");
+}
+
+// Player stats as (key, value) pairs; names appear when data/stat_names.json is present.
+void StatsCommand(string[] parts)
+{
+    var max = parts.Length > 1 && int.TryParse(parts[1], out var m) ? m : 40;
+    var stats = controller.Player?.GetComponent<Poe2Overlay.Core.Entities.Components.Stats>();
+    if (stats is null) { Console.WriteLine($"Player Stats component unavailable: {controller.Status}"); return; }
+    var byItems = stats.StatsChangedByItems;
+    var byBuffs = stats.StatsChangedByBuffsAndActions;
+    Console.WriteLine($"{byItems.Count} stats from items, {byBuffs.Count} from buffs/actions; weapon set {stats.CurrentWeaponIndex}; shapeshifted {stats.IsShapeshifted}; {Poe2Overlay.Core.Entities.Components.StatNames.Count} names loaded");
+    foreach (var (label, list) in new[] { ("items", byItems), ("buffs/actions", byBuffs) })
+    {
+        Console.WriteLine($"-- {label} (first {max})");
+        foreach (var (key, value) in list.Take(max))
+            Console.WriteLine($"  {key,6}  {value,10}  {Poe2Overlay.Core.Entities.Components.StatNames.NameOf(key) ?? ""}");
+    }
 }
 
 // Compares the running game's main module size with offsets.json. Only warns: nothing is blocked.

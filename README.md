@@ -20,6 +20,18 @@ overrides remain in `config/offsets.json`, so existing code keeps working while 
 The `EntityOverlay` plugin is the demo for all of this: entity labels, hovered entity, and UI debug frames to check the camera and
 UI maths against what you see in game.
 
+## Entities and components (ExileCore-style)
+`GameController.EntityList` gives `Entity` objects (path, id, `Pos`, `Kind`, `Rarity`, `IsAlive`, `DistanceTo`) and
+`GameController.Player` is the local player as an `Entity`. Components are typed wrappers found with `GetComponent<T>()`
+(`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`); the class name is the
+game's component name, and values are read live through the GameOffsets structs, so fixing a struct fixes every plugin.
+To add a component: write `public sealed class Foo : EntityComponent` in `Entities/Components.cs`. `plugins/MonsterOverlay` is the example.
+
+`Buffs.StatusEffects` lists an entity's effects (name, time left, charges, source id, flask slot); `HasBuff(name)` and `GetBuff(name)` are shortcuts.
+`Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`.
+Keys are Stats.dat row indexes and the process has no names for them, so to look stats up by id put a JSON object such as
+`{"1234": "base_maximum_life"}` in `data/stat_names.json`; without it everything still works by number.
+
 ## How it finds your character
 No memory scanning at runtime. Each tick `GameReader` follows the game's own pointers:
 
@@ -50,6 +62,8 @@ build folder), it falls back to a `data` folder next to the executable.
 ## Debug console (read-only)
     state                 game state, area, entity counts, area-change counter
     player                local player entity, its components, and vitals
+    ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
+    stats [max]           player stat key/value pairs
     entities [max]        awake entities with metadata path and component count
     heapscan              legacy heap scan for Life component objects
     unique [hexaddr]      field diff between one heapscan hit and the others

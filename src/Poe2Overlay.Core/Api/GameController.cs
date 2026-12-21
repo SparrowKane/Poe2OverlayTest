@@ -22,6 +22,9 @@ public sealed class GameController
     private volatile IReadOnlyList<BuffInfo> _buffs = Array.Empty<BuffInfo>();
     private volatile IReadOnlyList<EntitySnapshot> _entities = Array.Empty<EntitySnapshot>();
     private volatile bool _wantArea, _wantBuffs, _wantEntities;
+    private IReadOnlyList<EntitySnapshot>? _wrappedFrom;
+    private IReadOnlyList<Entity> _entityObjects = Array.Empty<Entity>();
+    private readonly object _wrapLock = new();
     private readonly EntityListReader _entityReader;
     private readonly UiElementReader _uiReader;
     private readonly IngameStateReader _ingameReader;
@@ -74,6 +77,40 @@ public sealed class GameController
     /// Empty while not in a game area.
     /// </summary>
     public IReadOnlyList<EntitySnapshot> Entities { get { _wantEntities = true; return _entities; } }
+
+    /// <summary>
+    /// ExileCore-style view of <see cref="Entities"/>: <see cref="Entity"/> objects with typed components
+    /// (<c>GetComponent&lt;Life&gt;()</c>). Rebuilt whenever the snapshot list refreshes; do not hold on to them across area changes.
+    /// </summary>
+    public IReadOnlyList<Entity> EntityList
+    {
+        get
+        {
+            var snapshots = Entities;
+            lock (_wrapLock)
+            {
+                if (!ReferenceEquals(snapshots, _wrappedFrom))
+                {
+                    _entityObjects = snapshots.Select(s => new Entity(s, Memory)).ToList();
+                    _wrappedFrom = snapshots;
+                }
+                return _entityObjects;
+            }
+        }
+    }
+
+    /// <summary>The local player as an <see cref="Entity"/> (found in <see cref="EntityList"/> by address); null until both are available.</summary>
+    public Entity? Player
+    {
+        get
+        {
+            var local = LocalPlayer;
+            if (local is null) return null;
+            foreach (var entity in EntityList)
+                if (entity.Address == local.Address) return entity;
+            return null;
+        }
+    }
 
     /// <summary>
     /// Camera, known UI panels and the hovered entity of the in-game state; null while the game is not in an area.
