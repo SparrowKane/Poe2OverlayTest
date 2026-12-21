@@ -16,3 +16,6 @@ was_just_heavy_stunned	18
 flask_effect_mana	4
 talking_to_npc_protection	18
 minion_resummon_timer	1
+poison	2
+mud_slow	2
+caustic_cloud	2

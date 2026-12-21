@@ -22,3 +22,7 @@ minion_resummon_timer	1	timed	Unknown	-1	single	single	7.5	1	1	0
 minion_reserve_buff	18	permanent	Self	-1	multi	multi	-	3	3	0
 flammability_ignite_chance_buildup	2	permanent	Unknown	-1	multi	single	-	97	1	0
 forged_in_flame	1	permanent	Self	-1	multi	single	-	2	1	0
+flask_effect_life	4	timed	Self	0	multi	multi	3	2	2	0
+poison	2	permanent	Other	-1	single	single	-	1	1	0
+mud_slow	2	timed	Other	-1	single	single	2.5	1	1	0
+caustic_cloud	2	permanent	Other	-1	single	single	-	1	1	0
