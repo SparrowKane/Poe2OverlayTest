@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "dgSpecHash": "tOM0LPTVU5w=",
+  "success": true,
+  "projectFilePath": "I:\\Claude Project\\UploadForGithub With Build\\Poe2Overlay\\ThirdParty\\ClickableTransparentOverlay\\ClickableTransparentOverlay.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Wesley\\.nuget\\packages\\imgui.net\\1.91.6.1\\imgui.net.1.91.6.1.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\sharpgen.runtime\\2.1.2-beta\\sharpgen.runtime.2.1.2-beta.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\sharpgen.runtime.com\\2.1.2-beta\\sharpgen.runtime.com.2.1.2-beta.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\skiasharp\\4.159.0\\skiasharp.4.159.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\skiasharp.nativeassets.macos\\4.159.0\\skiasharp.nativeassets.macos.4.159.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\skiasharp.nativeassets.win32\\4.159.0\\skiasharp.nativeassets.win32.4.159.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\vortice.d3dcompiler\\3.5.0\\vortice.d3dcompiler.3.5.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\vortice.direct3d11\\3.5.0\\vortice.direct3d11.3.5.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\vortice.directx\\3.5.0\\vortice.directx.3.5.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\vortice.dxgi\\3.5.0\\vortice.dxgi.3.5.0.nupkg.sha512",
+    "C:\\Users\\Wesley\\.nuget\\packages\\vortice.mathematics\\1.7.8\\vortice.mathematics.1.7.8.nupkg.sha512"
+  ],
+  "logs": []
+}

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RollForward>Major</RollForward>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Poe2Overlay.Core\Poe2Overlay.Core.csproj" />
+    <ProjectReference Include="..\..\ThirdParty\ClickableTransparentOverlay\ClickableTransparentOverlay.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\config\offsets.json" Link="config\offsets.json" CopyToOutputDirectory="PreserveNewest" />

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Poe2Overlay.Core.Entities;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
@@ -22,6 +23,12 @@ public interface IOverlayCanvas
     void Text(float x, float y, string text, uint colorArgb = 0xFFFFFFFF);
     void Rect(float x, float y, float w, float h, uint colorArgb, bool filled = false);
     void Line(float x1, float y1, float x2, float y2, uint colorArgb, float thickness = 1f);
+
+    /// <summary>
+    /// Size of the text as it would be drawn. Default interface member, so plugins built before this existed still load;
+    /// the GDI fallback window uses this rough estimate, the ImGui overlay measures for real.
+    /// </summary>
+    Vector2 MeasureText(string text) => new(text.Length * 7f, 16f);
 }
 
 public interface IPlugin

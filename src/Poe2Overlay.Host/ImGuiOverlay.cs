@@ -1,0 +1,95 @@
+using System.Drawing;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using ClickableTransparentOverlay;
+using ImGuiNET;
+using Poe2Overlay.Core.Plugins;
+
+namespace Poe2Overlay.Host;
+
+/// <summary>
+/// ImGui/DirectX 11 overlay (via ClickableTransparentOverlay). Implements the same <see cref="IOverlayCanvas"/> the
+/// GDI window did, so existing plugins such as BuffList keep working unchanged. Unlike the GDI window it supports
+/// real alpha, text measurement, and (in later phases) ImGui windows for plugin settings.
+/// Draw calls from plugins go to ImGui's background draw list, so any ImGui windows stay on top of them.
+/// </summary>
+public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
+{
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint processId);
+
+    private readonly Func<IntPtr> _gameWindow;
+    private readonly Action<IOverlayCanvas> _render;
+    private ImDrawListPtr _drawList;
+    private Point _lastPosition;
+    private Size _lastSize;
+
+    public ImGuiOverlay(Func<IntPtr> gameWindow, Action<IOverlayCanvas> render)
+        : base("Poe2Overlay", true, 1920, 1080)
+    {
+        _gameWindow = gameWindow;
+        _render = render;
+    }
+
+    /// <summary>Called by the library once per frame, on its render thread.</summary>
+    protected override void Render()
+    {
+        var handle = _gameWindow();
+        FollowGameWindow(handle);
+
+        // Drawing nothing leaves the window fully transparent, which is how the overlay hides while the game is in the background.
+        if (!IsGameForeground(handle)) return;
+
+        _drawList = ImGui.GetBackgroundDrawList();
+        _render(this);
+    }
+
+    private void FollowGameWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero || !GetWindowRect(handle, out var r)) return;
+        var position = new Point(r.L, r.T);
+        var size = new Size(r.R - r.L, r.B - r.T);
+        if (size.Width <= 0 || size.Height <= 0) return;
+
+        // Only touch the window when the game window actually moved or resized.
+        if (position != _lastPosition) { Position = position; _lastPosition = position; }
+        if (size != _lastSize) { Size = size; _lastSize = size; }
+    }
+
+    /// <summary>True while the game's window (or another window of the game's process) is the foreground window.</summary>
+    private static bool IsGameForeground(IntPtr gameWindow)
+    {
+        if (gameWindow == IntPtr.Zero) return false;
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        if (foreground == gameWindow) return true;
+
+        GetWindowThreadProcessId(gameWindow, out var gameProcess);
+        GetWindowThreadProcessId(foreground, out var foregroundProcess);
+        return gameProcess != 0 && gameProcess == foregroundProcess;
+    }
+
+    /// <summary>Plugins use 0xAARRGGBB; ImGui packs colors as 0xAABBGGRR, so red and blue swap places.</summary>
+    private static uint ToImGuiColor(uint argb) =>
+        (argb & 0xFF00FF00u) | ((argb & 0x000000FFu) << 16) | ((argb >> 16) & 0x000000FFu);
+
+    // ---- IOverlayCanvas ----------------------------------------------------------------------------------------
+
+    public void Text(float x, float y, string text, uint colorArgb = 0xFFFFFFFF) =>
+        _drawList.AddText(new Vector2(x, y), ToImGuiColor(colorArgb), text);
+
+    public void Rect(float x, float y, float w, float h, uint colorArgb, bool filled = false)
+    {
+        var min = new Vector2(x, y);
+        var max = new Vector2(x + w, y + h);
+        if (filled) _drawList.AddRectFilled(min, max, ToImGuiColor(colorArgb));
+        else _drawList.AddRect(min, max, ToImGuiColor(colorArgb));
+    }
+
+    public void Line(float x1, float y1, float x2, float y2, uint colorArgb, float thickness = 1f) =>
+        _drawList.AddLine(new Vector2(x1, y1), new Vector2(x2, y2), ToImGuiColor(colorArgb), thickness);
+
+    public Vector2 MeasureText(string text) => ImGui.CalcTextSize(text);
+}

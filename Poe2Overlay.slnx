@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/plugins/">
+    <Project Path="plugins/BuffList/BuffList.csproj" />
+    <Project Path="plugins/SamplePlugin/SamplePlugin.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Poe2Overlay.Core/Poe2Overlay.Core.csproj" />
+    <Project Path="src/Poe2Overlay.Host/Poe2Overlay.Host.csproj" />
+  </Folder>
+  <Folder Name="/ThirdParty/">
+    <Project Path="ThirdParty/ClickableTransparentOverlay/ClickableTransparentOverlay.csproj" />
+  </Folder>
+</Solution>

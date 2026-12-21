@@ -11,7 +11,7 @@
   <!-- After building, copy the plugin into the host's plugins folder so it is picked up automatically. -->
   <Target Name="CopyToHost" AfterTargets="Build">
     <PropertyGroup>
-      <HostPluginDir>$(MSBuildThisFileDirectory)..\..\src\Poe2Overlay.Host\bin\$(Configuration)\net8.0-windows\plugins\</HostPluginDir>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\..\src\Poe2Overlay.Host\bin\$(Configuration)\net10.0-windows\plugins\</HostPluginDir>
     </PropertyGroup>
     <MakeDir Directories="$(HostPluginDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HostPluginDir)" />

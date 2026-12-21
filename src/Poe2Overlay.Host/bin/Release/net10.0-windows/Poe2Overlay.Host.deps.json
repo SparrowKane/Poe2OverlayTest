@@ -1,0 +1,324 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "Poe2Overlay.Host/1.0.0": {
+        "dependencies": {
+          "ClickableTransparentOverlay": "11.1.0",
+          "Poe2Overlay.Core": "1.0.0"
+        },
+        "runtime": {
+          "Poe2Overlay.Host.dll": {}
+        }
+      },
+      "ImGui.NET/1.91.6.1": {
+        "runtime": {
+          "lib/net8.0/ImGui.NET.dll": {
+            "assemblyVersion": "1.91.6.1",
+            "fileVersion": "1.91.6.1",
+            "localPath": "ImGui.NET.dll"
+          }
+        },
+        "runtimeTargets": {
+          "runtimes/linux-x64/native/libcimgui.so": {
+            "rid": "linux-x64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/linux-x64/native/libcimgui.so"
+          },
+          "runtimes/osx/native/libcimgui.dylib": {
+            "rid": "osx",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/osx/native/libcimgui.dylib"
+          },
+          "runtimes/win-arm64/native/cimgui.dll": {
+            "rid": "win-arm64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-arm64/native/cimgui.dll"
+          },
+          "runtimes/win-x64/native/cimgui.dll": {
+            "rid": "win-x64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x64/native/cimgui.dll"
+          },
+          "runtimes/win-x86/native/cimgui.dll": {
+            "rid": "win-x86",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x86/native/cimgui.dll"
+          }
+        }
+      },
+      "SharpGen.Runtime/2.1.2-beta": {
+        "runtime": {
+          "lib/net8.0/SharpGen.Runtime.dll": {
+            "assemblyVersion": "2.1.2.0",
+            "fileVersion": "2.1.2.0",
+            "localPath": "SharpGen.Runtime.dll"
+          }
+        }
+      },
+      "SharpGen.Runtime.COM/2.1.2-beta": {
+        "dependencies": {
+          "SharpGen.Runtime": "2.1.2-beta"
+        },
+        "runtime": {
+          "lib/net8.0/SharpGen.Runtime.COM.dll": {
+            "assemblyVersion": "2.1.2.0",
+            "fileVersion": "2.1.2.0",
+            "localPath": "SharpGen.Runtime.COM.dll"
+          }
+        }
+      },
+      "SkiaSharp/4.159.0": {
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "4.159.0",
+          "SkiaSharp.NativeAssets.macOS": "4.159.0"
+        },
+        "runtime": {
+          "lib/net10.0/SkiaSharp.dll": {
+            "assemblyVersion": "4.159.0.0",
+            "fileVersion": "4.159.0.0",
+            "localPath": "SkiaSharp.dll"
+          }
+        }
+      },
+      "SkiaSharp.NativeAssets.macOS/4.159.0": {
+        "runtimeTargets": {
+          "runtimes/osx/native/libSkiaSharp.dylib": {
+            "rid": "osx",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/osx/native/libSkiaSharp.dylib"
+          }
+        }
+      },
+      "SkiaSharp.NativeAssets.Win32/4.159.0": {
+        "runtimeTargets": {
+          "runtimes/win-arm64/native/libSkiaSharp.dll": {
+            "rid": "win-arm64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-arm64/native/libSkiaSharp.dll"
+          },
+          "runtimes/win-arm64/native/libSkiaSharp.pdb": {
+            "rid": "win-arm64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-arm64/native/libSkiaSharp.pdb"
+          },
+          "runtimes/win-x64/native/libSkiaSharp.dll": {
+            "rid": "win-x64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x64/native/libSkiaSharp.dll"
+          },
+          "runtimes/win-x64/native/libSkiaSharp.pdb": {
+            "rid": "win-x64",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x64/native/libSkiaSharp.pdb"
+          },
+          "runtimes/win-x86/native/libSkiaSharp.dll": {
+            "rid": "win-x86",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x86/native/libSkiaSharp.dll"
+          },
+          "runtimes/win-x86/native/libSkiaSharp.pdb": {
+            "rid": "win-x86",
+            "assetType": "native",
+            "fileVersion": "0.0.0.0",
+            "localPath": "runtimes/win-x86/native/libSkiaSharp.pdb"
+          }
+        }
+      },
+      "Vortice.D3DCompiler/3.5.0": {
+        "dependencies": {
+          "SharpGen.Runtime": "2.1.2-beta",
+          "Vortice.DirectX": "3.5.0"
+        },
+        "runtime": {
+          "lib/net8.0/Vortice.D3DCompiler.dll": {
+            "assemblyVersion": "3.5.0.0",
+            "fileVersion": "3.5.0.0",
+            "localPath": "Vortice.D3DCompiler.dll"
+          }
+        }
+      },
+      "Vortice.Direct3D11/3.5.0": {
+        "dependencies": {
+          "SharpGen.Runtime": "2.1.2-beta",
+          "Vortice.DXGI": "3.5.0"
+        },
+        "runtime": {
+          "lib/net8.0/Vortice.Direct3D11.dll": {
+            "assemblyVersion": "3.5.0.0",
+            "fileVersion": "3.5.0.0",
+            "localPath": "Vortice.Direct3D11.dll"
+          }
+        }
+      },
+      "Vortice.DirectX/3.5.0": {
+        "dependencies": {
+          "SharpGen.Runtime": "2.1.2-beta",
+          "SharpGen.Runtime.COM": "2.1.2-beta",
+          "Vortice.Mathematics": "1.7.8"
+        },
+        "runtime": {
+          "lib/net8.0/Vortice.DirectX.dll": {
+            "assemblyVersion": "3.5.0.0",
+            "fileVersion": "3.5.0.0",
+            "localPath": "Vortice.DirectX.dll"
+          }
+        }
+      },
+      "Vortice.DXGI/3.5.0": {
+        "dependencies": {
+          "SharpGen.Runtime": "2.1.2-beta",
+          "Vortice.DirectX": "3.5.0"
+        },
+        "runtime": {
+          "lib/net8.0/Vortice.DXGI.dll": {
+            "assemblyVersion": "3.5.0.0",
+            "fileVersion": "3.5.0.0",
+            "localPath": "Vortice.DXGI.dll"
+          }
+        }
+      },
+      "Vortice.Mathematics/1.7.8": {
+        "runtime": {
+          "lib/net8.0/Vortice.Mathematics.dll": {
+            "assemblyVersion": "1.7.8.0",
+            "fileVersion": "1.7.8.0",
+            "localPath": "Vortice.Mathematics.dll"
+          }
+        }
+      },
+      "ClickableTransparentOverlay/11.1.0": {
+        "dependencies": {
+          "ImGui.NET": "1.91.6.1",
+          "SkiaSharp": "4.159.0",
+          "SkiaSharp.NativeAssets.Win32": "4.159.0",
+          "Vortice.D3DCompiler": "3.5.0",
+          "Vortice.Direct3D11": "3.5.0"
+        },
+        "runtime": {
+          "ClickableTransparentOverlay.dll": {
+            "assemblyVersion": "11.1.0.0",
+            "fileVersion": "11.1.0.0"
+          }
+        }
+      },
+      "Poe2Overlay.Core/1.0.0": {
+        "runtime": {
+          "Poe2Overlay.Core.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Poe2Overlay.Host/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "ImGui.NET/1.91.6.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Ph3j8pO6UM28PPJWP+5LEJSPVPkd8ivpVS8tRyY9b0IHn1HDIrMZ2o/FdiXaYW6YhNxMHmbevw6Jcfs+IDKi0Q==",
+      "path": "imgui.net/1.91.6.1",
+      "hashPath": "imgui.net.1.91.6.1.nupkg.sha512"
+    },
+    "SharpGen.Runtime/2.1.2-beta": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-nqZAjfEG1jX1ivvdZLsi6Pkt0DiOJyuOgRgldNFsmjXFPhxUbXQibofLSwuDZidL2kkmtTF8qLoRIeqeVdXgYw==",
+      "path": "sharpgen.runtime/2.1.2-beta",
+      "hashPath": "sharpgen.runtime.2.1.2-beta.nupkg.sha512"
+    },
+    "SharpGen.Runtime.COM/2.1.2-beta": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-HBCrb6HfnUWx9v5/GjJeBr5DuodZLnHlFQQYXPrQs1Hbe1c6Wd0uCXf+SJp4hW8fQNxjXEu0FgiyHGlA/SRzRw==",
+      "path": "sharpgen.runtime.com/2.1.2-beta",
+      "hashPath": "sharpgen.runtime.com.2.1.2-beta.nupkg.sha512"
+    },
+    "SkiaSharp/4.159.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-8vtRQYuOVdK9PzZ4R9bdyc9JCDclakO1JmMMSR90ODDaLnPRd1+7R3nAjCNWMIBJfsmPZ9hJNK356o3TETE6RQ==",
+      "path": "skiasharp/4.159.0",
+      "hashPath": "skiasharp.4.159.0.nupkg.sha512"
+    },
+    "SkiaSharp.NativeAssets.macOS/4.159.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-s3n/xJPxbEFISW9bd+MJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw==",
+      "path": "skiasharp.nativeassets.macos/4.159.0",
+      "hashPath": "skiasharp.nativeassets.macos.4.159.0.nupkg.sha512"
+    },
+    "SkiaSharp.NativeAssets.Win32/4.159.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-CaXGpYyLv7z3NDnZXmT2p+NeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE+IyobGHG3TzsA==",
+      "path": "skiasharp.nativeassets.win32/4.159.0",
+      "hashPath": "skiasharp.nativeassets.win32.4.159.0.nupkg.sha512"
+    },
+    "Vortice.D3DCompiler/3.5.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-zPo545NXqrKbQf0EDK4jKmxe1KS4v9c+04eycFrfsokX/h0sZKkfmqcluXYzUh/F+5dv6kN9kUf7OTRO2mLqqQ==",
+      "path": "vortice.d3dcompiler/3.5.0",
+      "hashPath": "vortice.d3dcompiler.3.5.0.nupkg.sha512"
+    },
+    "Vortice.Direct3D11/3.5.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-TUVz5tml5tTlk1UpQgh/0cj74ehmlyzvQeGdVkdQGACth2v2t1d+/f84dqT/Trs/5O2WdIvXfYQe2yxALLR5mQ==",
+      "path": "vortice.direct3d11/3.5.0",
+      "hashPath": "vortice.direct3d11.3.5.0.nupkg.sha512"
+    },
+    "Vortice.DirectX/3.5.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-LwyojEqRCaYgMoEqKsLnHWJ85wM237wFzZy/w57kvQPDsEd+zcqdwDYswOCEdizcLtDBzX/Xt4bbUPgFi8Kp4w==",
+      "path": "vortice.directx/3.5.0",
+      "hashPath": "vortice.directx.3.5.0.nupkg.sha512"
+    },
+    "Vortice.DXGI/3.5.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-W1dHY13DbitLJDVAAD8+YiGddqzBP1m3wN3pfEmxYrrE+dGEV/31aaw8EV74GXYnJQZ2vWJCnc7LCFPR2YkBnw==",
+      "path": "vortice.dxgi/3.5.0",
+      "hashPath": "vortice.dxgi.3.5.0.nupkg.sha512"
+    },
+    "Vortice.Mathematics/1.7.8": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-hpVlfej54yC6Qaq9AYXWgTgF8SDz2dtKbDNZGO8msjn3NjdkUBnFcIzYfOWyvwvpr3aqZPKh4WSSnJ78GxyIWg==",
+      "path": "vortice.mathematics/1.7.8",
+      "hashPath": "vortice.mathematics.1.7.8.nupkg.sha512"
+    },
+    "ClickableTransparentOverlay/11.1.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Poe2Overlay.Core/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

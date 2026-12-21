@@ -8,6 +8,8 @@ using Poe2Overlay.Host;
 
 var baseDir = AppContext.BaseDirectory;
 var offsets = OffsetStore.Load(Path.Combine(baseDir, "config", "offsets.json"));
+var dataDirectory = ResolveDataDirectory();
+Console.WriteLine($"Plugin data folder: {dataDirectory}");
 
 Console.WriteLine($"Offsets file game version: {offsets.GameVersion}");
 Console.WriteLine($"Waiting for {string.Join(" / ", offsets.ProcessNames)}...");
@@ -43,7 +45,7 @@ var ctx = new PluginContext
     Offsets = offsets,
     Player = tracker,
     Game = reader,
-    DataDirectory = Path.Combine(baseDir, "data"),
+    DataDirectory = dataDirectory,
     Log = Console.WriteLine,
 };
 
@@ -328,27 +330,64 @@ void ReadCommand(string[] p)
     }
 }
 
+// Plugin data (settings, logs) lives in <project root>\data, outside the build output, so rebuilding or deleting bin\ never touches it.
+// Order: --data <path> argument, then the POE2OVERLAY_DATA environment variable, then the project root found by walking up from the
+// executable (the folder that contains both "src" and "config/offsets.json"), then a "data" folder next to the executable.
+string ResolveDataDirectory()
+{
+    var argIndex = Array.FindIndex(args, a => a.Equals("--data", StringComparison.OrdinalIgnoreCase));
+    if (argIndex >= 0 && argIndex + 1 < args.Length) return Path.GetFullPath(args[argIndex + 1]);
+
+    var fromEnvironment = Environment.GetEnvironmentVariable("POE2OVERLAY_DATA");
+    if (!string.IsNullOrWhiteSpace(fromEnvironment)) return Path.GetFullPath(fromEnvironment);
+
+    var dir = new DirectoryInfo(baseDir);
+    for (var depth = 0; dir is not null && depth < 8; depth++, dir = dir.Parent)
+    {
+        if (Directory.Exists(Path.Combine(dir.FullName, "src")) && File.Exists(Path.Combine(dir.FullName, "config", "offsets.json")))
+            return Path.Combine(dir.FullName, "data");
+    }
+    return Path.Combine(baseDir, "data");
+}
+
 // ---- Overlay + plugin loop ----
-OverlayWindow? overlay = null;
+// Default is the ImGui/DX11 overlay. Pass --gdi to fall back to the old GDI window.
+var useGdi = args.Contains("--gdi");
+Action closeOverlay = () => { };
 
 var tickThread = new Thread(() =>
 {
     while (game.IsAlive) { tracker.Update(); loader.Tick(); Thread.Sleep(50); }
 
-    // The game closed: shut the overlay down on its own (UI) thread.
-    var window = overlay;
-    if (window is { IsHandleCreated: true }) window.BeginInvoke(new Action(Application.Exit));
-    else Application.Exit();
+    // The game closed: shut the overlay down on its own thread.
+    closeOverlay();
 }) { IsBackground = true };
 tickThread.Start();
 
-var uiThread = new Thread(() =>
+if (useGdi)
 {
-    Application.EnableVisualStyles();
-    overlay = new OverlayWindow(game.GetWindowHandle, loader.Render);
-    Application.Run(overlay);
-});
-uiThread.SetApartmentState(ApartmentState.STA);
-uiThread.Start();
-uiThread.Join();
+    OverlayWindow? overlay = null;
+    closeOverlay = () =>
+    {
+        var window = overlay;
+        if (window is { IsHandleCreated: true }) window.BeginInvoke(new Action(Application.Exit));
+        else Application.Exit();
+    };
+
+    var uiThread = new Thread(() =>
+    {
+        Application.EnableVisualStyles();
+        overlay = new OverlayWindow(game.GetWindowHandle, loader.Render);
+        Application.Run(overlay);
+    });
+    uiThread.SetApartmentState(ApartmentState.STA);
+    uiThread.Start();
+    uiThread.Join();
+}
+else
+{
+    using var imguiOverlay = new ImGuiOverlay(game.GetWindowHandle, loader.Render);
+    closeOverlay = imguiOverlay.Close;
+    await imguiOverlay.Run();
+}
 loader.ShutdownAll();

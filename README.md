@@ -2,11 +2,13 @@
 
 Read-only, from-scratch overlay framework for Path of Exile 2.
 
-Design rules: the process handle is opened with PROCESS_VM_READ only, and the overlay window is click-through and never takes focus.
+Design rules: the process handle is opened with PROCESS_VM_READ only, and the overlay is click-through and never takes focus.
+
+The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored in `ThirdParty/`, Apache-2.0). Run the Host with `--gdi` to use the older GDI window instead. The Host targets .NET 10 (`net10.0-windows`); the Core library and plugins still target .NET 8.
 
 ## Build
     dotnet new sln -n Poe2Overlay
-    dotnet sln add src/Poe2Overlay.Core src/Poe2Overlay.Host plugins/SamplePlugin
+    dotnet sln add src/Poe2Overlay.Core src/Poe2Overlay.Host plugins/SamplePlugin plugins/BuffList
     dotnet build -c Release
 Copy the built SamplePlugin.dll into the Host output's `plugins/` folder. The game must run in windowed or borderless mode for the overlay to show.
 
@@ -22,6 +24,12 @@ Every hop is validated (for example the Life component must point back at the en
 which hop failed, so a stale offset after a patch gives a clear message instead of wrong numbers.
 All game-specific numbers live in `config/offsets.json`; after a patch you edit the JSON, not the source.
 MSVC container layouts that are not game-specific (std::wstring) live in code.
+
+## Plugin data folder
+Plugin settings and logs (for example `BuffList.json`) live in `data/` at the project root, not in the build output, so rebuilding
+or deleting `bin/` never touches them. The Host finds the project root by walking up from the executable. To use another folder,
+pass `--data <path>` or set the `POE2OVERLAY_DATA` environment variable. If no project root is found (for example a copied
+build folder), it falls back to a `data` folder next to the executable.
 
 ## Debug console (read-only)
     state                 game state, area, entity counts, area-change counter
