@@ -154,6 +154,7 @@ void RunCommands()
                 case "stats": StatsCommand(parts); break;
                 case "skills": SkillsCommand(parts); break;
                 case "mods": ModsCommand(parts); break;
+                case "baseprobe": BaseProbeCommand(parts); break;
                 case "plugins": PluginsCommand(parts); break;
                 case "reloadoffsets": ReloadOffsetsCommand(); break;
                 case "repoe": RepoeCommand(parts); break;
@@ -175,7 +176,7 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
+    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | baseprobe <hexaddr> | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
     "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors> | uihover [sec]\n" +
     "           entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
@@ -329,7 +330,7 @@ void InventoryCommand(string[] p)
             if (item.Charges > 0 || item.ChargesPerUse > 0) extra += $" charges={item.Charges}/{item.ChargesPerUse}";
             if (item.RePoE is not null) extra += $" [{item.RePoE.ItemClass}]";
             var label = item.DisplayName.Length > 0 ? item.DisplayName : item.Path;
-            Console.WriteLine($"    ({item.SlotX},{item.SlotY})-({item.EndX},{item.EndY}) {label}{extra}");
+            Console.WriteLine($"    ({item.SlotX},{item.SlotY})-({item.EndX},{item.EndY}) {label}{extra}  item=0x{item.ItemEntityAddress:X}");
         }
     }
 }
@@ -497,9 +498,19 @@ void ModsCommand(string[] p)
         if (target is null) { Console.WriteLine($"Hovered entity 0x{hovered.Address:X} is not in EntityList."); return; }
     }
 
+    // A ground drop is a WorldItem wrapper; the mods and base type are on the item entity inside it.
+    if (target.GetComponent<Poe2Overlay.Core.Entities.Components.WorldItem>() is { } worldItem)
+    {
+        var item = worldItem.ReadItemEntity(reader!);
+        if (item is null) { Console.WriteLine($"World item 0x{target.Address:X}: could not read the item inside it."); return; }
+        target = item;
+    }
+
     var baseComp = target.GetComponent<Poe2Overlay.Core.Entities.Components.Base>();
     if (baseComp?.BaseItemType is { } bt)
         Console.WriteLine($"BaseItemType: {bt.Name} ({bt.Id})  size={bt.Width}x{bt.Height}  dropLvl={bt.DropLevel}  domain={bt.ModDomain}  corrupted={bt.IsCorrupted}");
+    else if (baseComp?.RePoEItem is { } info)
+        Console.WriteLine($"Base item (RePoE): {info.Name} [{info.ItemClass}]  size={info.InventoryWidth}x{info.InventoryHeight}  dropLvl={info.DropLevel}");
 
     var mods = target.GetComponent<Poe2Overlay.Core.Entities.Components.Mods>()?.AllMods
         ?? target.GetComponent<Poe2Overlay.Core.Entities.Components.ObjectMagicProperties>()?.AllMods
@@ -508,6 +519,55 @@ void ModsCommand(string[] p)
     Console.WriteLine($"Entity 0x{target.Address:X} ({target.Path}) — {mods.Count} mods:");
     foreach (var m in mods)
         Console.WriteLine($"  [{m.Category,-9}] {m.GenerationType,-10} lvl {m.Level,2}  {m.Id,-32} \"{m.Name}\"  values=[{string.Join(", ", m.Values)}]");
+}
+
+// Looks for the BaseItemTypes row near an item's Base component. That table's Id is the item's full metadata path,
+// so a row whose first pointer leads to that exact text is the one we want. Read only.
+void BaseProbeCommand(string[] p)
+{
+    if (p.Length < 2 || !long.TryParse(p[1].Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var raw))
+    {
+        Console.WriteLine("Usage: baseprobe <item address>   (the item=0x... value from 'inventory')");
+        return;
+    }
+    var view = reader!.ReadEntity((nint)raw);
+    if (view is null || !view.Components.TryGetValue("Base", out var baseAddress))
+    {
+        Console.WriteLine("No item with a Base component at that address.");
+        return;
+    }
+
+    bool IsRow(nint row)
+    {
+        var text = row == 0 ? 0 : memory!.ReadPointer(row);
+        return text != 0 && memory!.ReadUtf16(text, 256).Equals(view.Path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    var found = 0;
+    void Report(string route, nint row)
+    {
+        found++;
+        var namePtr = memory!.ReadPointer(row + 0x20);
+        Console.WriteLine($"  {route}  row=0x{row:X}  name=\"{(namePtr == 0 ? "" : memory!.ReadUtf16(namePtr, 128))}\"");
+    }
+
+    Console.WriteLine($"Base component 0x{baseAddress:X}, looking for {view.Path}");
+    for (var a = 0; a < 0x100; a += 8)
+    {
+        var first = memory!.ReadPointer(baseAddress + a);
+        if (first == 0) continue;
+        if (IsRow(first)) Report($"Base+0x{a:X}", first);
+
+        var block = memory!.ReadBytes(first, 0x100);
+        if (block is null) continue;
+        // Every byte offset: pointers inside .dat rows are not 8-byte aligned.
+        for (var b = 0; b <= block.Length - 8; b++)
+        {
+            var second = (nint)BitConverter.ToInt64(block, b);
+            if (second > 0x10000 && IsRow(second)) Report($"Base+0x{a:X} -> +0x{b:X}", second);
+        }
+    }
+    Console.WriteLine($"{found} match(es).");
 }
 
 void PluginsCommand(string[] p)

@@ -388,12 +388,15 @@ public sealed class Base : EntityComponent
     {
         get
         {
-            var rowPtr = Memory.ReadPointer(Address + OffsetOf<BaseOffsets>(nameof(BaseOffsets.BaseItemTypesRowPtr)));
+            var nameRow = Memory.ReadPointer(Address + OffsetOf<BaseOffsets>(nameof(BaseOffsets.DisplayNameRowPtr)));
+            if (nameRow == 0) return null;
+            var rowPtr = Memory.ReadPointer(nameRow + BaseOffsets.BaseItemTypesLinkOffset);
             if (rowPtr == 0) return null;
             var dat = Memory.Read<BaseItemTypesDatOffset>(rowPtr);
             var id = DatText.ReadValidatedString(Memory, dat.IdPtr, 128);
             var name = DatText.ReadValidatedString(Memory, dat.NamePtr, 128);
-            if (id.Length == 0 && name.Length == 0) return null;
+            // A BaseItemTypes Id is a full metadata path; anything else means the offset has gone stale.
+            if (!id.StartsWith("Metadata/", StringComparison.Ordinal)) return null;
             var inherits = DatText.ReadValidatedString(Memory, dat.InheritsFromPtr, 128);
             var w = dat.Width is >= 0 and <= 12 ? dat.Width : 0;
             var h = dat.Height is >= 0 and <= 12 ? dat.Height : 0;

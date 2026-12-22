@@ -32,5 +32,12 @@ namespace GameOffsets.Objects.Components
 
         /// <summary>Offset within <see cref="DisplayNameRowPtr" />'s row of the UTF-16 display-name pointer.</summary>
         public const int DisplayNameOffset = 0x30;
+
+        /// <summary>
+        ///     Offset within <see cref="DisplayNameRowPtr" />'s row of the pointer to the BaseItemTypes.dat row.
+        ///     Found with the <c>baseprobe</c> console command on 2026-12-22 (a staff and a body armour). The row
+        ///     behind <see cref="BaseItemTypesRowPtr" /> has a short id and is not BaseItemTypes, despite its name.
+        /// </summary>
+        public const int BaseItemTypesLinkOffset = 0x50;
     }
 }
