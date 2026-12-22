@@ -12,6 +12,7 @@ public sealed class PluginStorage
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _root;
+    private readonly object _gate = new();
 
     public PluginStorage(string dataDirectory, string pluginName)
     {
@@ -32,17 +33,23 @@ public sealed class PluginStorage
     public void WriteText(string relativePath, string content)
     {
         var path = ResolvePath(relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, content, Encoding.UTF8);
-        File.Move(temp, path, overwrite: true);
+        lock (_gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, content, Encoding.UTF8);
+            File.Move(temp, path, overwrite: true);
+        }
     }
 
     public void AppendLine(string relativePath, string line)
     {
         var path = ResolvePath(relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
+        lock (_gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
+        }
     }
 
     public T? ReadJson<T>(string relativePath)
@@ -114,20 +121,20 @@ public sealed class PluginNotifier
     /// <summary>Logs a notification message with a <c>[alert]</c> prefix.</summary>
     public void Log(string pluginName, string message) => _log($"[alert:{pluginName}] {message}");
 
-    /// <summary>Plays a short console beep if at least <paramref name="cooldownMs"/> has passed since the last alert.</summary>
+    /// <summary>Plays a short console beep asynchronously if at least <paramref name="cooldownMs"/> has passed since the last alert.</summary>
     public bool TryBeep(int frequencyHz = 880, int durationMs = 120, int cooldownMs = 500)
     {
         if (!CanAlert(cooldownMs)) return false;
-        try
+        if (!OperatingSystem.IsWindows()) return true;
+
+        var freq = Math.Clamp(frequencyHz, 37, 32767);
+        var dur = Math.Clamp(durationMs, 10, 2000);
+        _ = Task.Run(() =>
         {
-            if (OperatingSystem.IsWindows())
-                Console.Beep(Math.Clamp(frequencyHz, 37, 32767), Math.Clamp(durationMs, 10, 2000));
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
+            try { Console.Beep(freq, dur); }
+            catch { /* audio device unavailable or redirected */ }
+        });
+        return true;
     }
 
     [DllImport("user32.dll")]

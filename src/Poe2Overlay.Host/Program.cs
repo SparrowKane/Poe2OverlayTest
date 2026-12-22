@@ -7,16 +7,33 @@ using Poe2Overlay.Core.Offsets;
 using Poe2Overlay.Core.Plugins;
 using Poe2Overlay.Host;
 
+var logBuffer = new LogBuffer(200);
+void LogLine(string message)
+{
+    logBuffer.Add(message);
+    Console.WriteLine(message);
+}
+
 var baseDir = AppContext.BaseDirectory;
 var offsets = OffsetStore.Load(Path.Combine(baseDir, "config", "offsets.json"));
 var dataDirectory = ResolveDataDirectory();
-Console.WriteLine($"Plugin data folder: {dataDirectory}");
+LogLine($"Plugin data folder: {dataDirectory}");
 
-Console.WriteLine($"Offsets file game version: {offsets.GameVersion}");
-Console.WriteLine($"Waiting for {string.Join(" / ", offsets.ProcessNames)}...");
+LogLine($"Offsets file game version: {offsets.GameVersion}");
+LogLine($"Waiting for {string.Join(" / ", offsets.ProcessNames)}...");
 GameProcess? game;
-while ((game = GameProcess.Attach(offsets.ProcessNames)) is null) Thread.Sleep(1000);
-Console.WriteLine($"Attached to {game.Process.ProcessName}. Base 0x{game.BaseAddress:X}, size 0x{game.ModuleSize:X}");
+var accessDeniedLogged = false;
+while ((game = GameProcess.Attach(offsets.ProcessNames)) is null)
+{
+    if (GameProcess.LastAttachAccessDenied && !accessDeniedLogged)
+    {
+        accessDeniedLogged = true;
+        var procName = GameProcess.LastAttachAccessDeniedProcess ?? "the game";
+        LogLine($"[attach] Access denied opening {procName}. If the game is running elevated, restart Poe2Overlay.Host as Administrator.");
+    }
+    Thread.Sleep(1000);
+}
+LogLine($"Attached to {game.Process.ProcessName}. Base 0x{game.BaseAddress:X}, size 0x{game.ModuleSize:X}");
 CheckGameBuild();
 
 var memory = new MemoryReader(game);
@@ -26,12 +43,12 @@ GameReader reader;
 EntityScanner entityScanner;
 try
 {
-    reader = new GameReader(memory, offsets, signatures, Console.WriteLine);
+    reader = new GameReader(memory, offsets, signatures, LogLine);
     entityScanner = new EntityScanner(game, memory, offsets); // debug heap scan only
 }
 catch (KeyNotFoundException ex)
 {
-    Console.WriteLine($"offsets.json is incomplete: {ex.Message}");
+    LogLine($"offsets.json is incomplete: {ex.Message}");
     return;
 }
 
@@ -39,10 +56,10 @@ catch (KeyNotFoundException ex)
 // If it fails, the tick loop below keeps retrying every few seconds.
 reader.EnsureResolved();
 
-var tracker = new PlayerTracker(reader, Console.WriteLine);
-var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, Console.WriteLine);
-Poe2Overlay.Core.Entities.Components.StatNames.TryLoad(Path.Combine(dataDirectory, "stat_names.json"), Console.WriteLine);
-RePoEData.LoadFromDirectory(Path.Combine(dataDirectory, "repoe"), Console.WriteLine);
+var tracker = new PlayerTracker(reader, LogLine);
+var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, LogLine);
+Poe2Overlay.Core.Entities.Components.StatNames.TryLoad(Path.Combine(dataDirectory, "stat_names.json"), LogLine);
+RePoEData.LoadFromDirectory(Path.Combine(dataDirectory, "repoe"), LogLine);
 var ctx = new PluginContext
 {
     Memory = memory,
@@ -50,17 +67,65 @@ var ctx = new PluginContext
     Player = tracker,
     Game = reader,
     DataDirectory = dataDirectory,
-    Log = Console.WriteLine,
+    Log = LogLine,
     Controller = controller,
 };
 
+var pluginsDir = Path.Combine(baseDir, "plugins");
 var loader = new PluginLoader();
-loader.LoadFrom(Path.Combine(baseDir, "plugins"), ctx);
-var menu = new OverlayMenu(() => loader.Plugins, dataDirectory, Console.WriteLine);
+loader.LoadFromCollectible(pluginsDir, ctx);
+OverlayMenu menu = null!;
+void ReloadPluginsCommand()
+{
+    LogLine("[plugin] reloading plugins...");
+    loader.ReloadCollectible(pluginsDir, ctx, beforeUnload: () => menu?.SaveAll());
+    LogLine($"[plugin] reload complete ({loader.Plugins.Count} plugins loaded).");
+}
+var diagContext = new OverlayDiagnosticsContext
+{
+    Logs = logBuffer,
+    StatusText = () => $"Offsets: {offsets.GameVersion}  |  Game: {reader.Status}",
+    ReloadOffsets = ReloadOffsetsCommand,
+    ReloadPlugins = ReloadPluginsCommand,
+};
+menu = new OverlayMenu(() => loader.Plugins, dataDirectory, LogLine, loader, diagContext);
 CrashSave.Install(menu.SaveAll);
+
+// Optional debounced watcher for automatic hot-reload when plugin DLLs are rebuilt.
+using FileSystemWatcher? pluginWatcher = Directory.Exists(pluginsDir)
+    ? new FileSystemWatcher(pluginsDir, "*.dll")
+    {
+        IncludeSubdirectories = true,
+        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+        EnableRaisingEvents = true,
+    }
+    : null;
+var autoReloadGate = new object();
+System.Threading.Timer? autoReloadTimer = null;
+void ScheduleAutoReload(object sender, FileSystemEventArgs e)
+{
+    if (!menu.AutoReloadPlugins) return;
+    lock (autoReloadGate)
+    {
+        autoReloadTimer?.Dispose();
+        autoReloadTimer = new System.Threading.Timer(_ =>
+        {
+            if (!menu.AutoReloadPlugins) return;
+            try { ReloadPluginsCommand(); }
+            catch (Exception ex) { LogLine($"[plugin] auto-reload failed: {ex.Message}"); }
+        }, null, 600, Timeout.Infinite);
+    }
+}
+if (pluginWatcher is not null)
+{
+    pluginWatcher.Changed += ScheduleAutoReload;
+    pluginWatcher.Created += ScheduleAutoReload;
+    pluginWatcher.Renamed += ScheduleAutoReload;
+}
 
 var lastEntities = new List<EntityInfo>();
 var snapshot = new List<(string Label, nint Address, byte[] Data)>(); // used by the snap / diff commands
+var lastUiHoverSnap = new Dictionary<string, nint>(StringComparer.Ordinal);
 
 // ---- Command prompt (read-only helpers for exploring the game) ----
 var commandThread = new Thread(() => RunCommands()) { IsBackground = true };
@@ -87,7 +152,7 @@ void RunCommands()
                 case "buffs": BuffsCommand(); break;
                 case "ebuffs": EntityBuffsCommand(parts); break;
                 case "stats": StatsCommand(parts); break;
-                case "skills": SkillsCommand(); break;
+                case "skills": SkillsCommand(parts); break;
                 case "mods": ModsCommand(parts); break;
                 case "plugins": PluginsCommand(parts); break;
                 case "reloadoffsets": ReloadOffsetsCommand(); break;
@@ -95,6 +160,7 @@ void RunCommands()
                 case "serverdata":
                 case "inventory": InventoryCommand(parts); break;
                 case "inspect": InspectCommand(parts); break;
+                case "uihover": UiHoverCommand(parts); break;
                 case "entities": EntitiesCommand(parts); break;
                 case "heapscan": HeapScanCommand(); break;
                 case "unique": UniqueCommand(parts); break;
@@ -109,8 +175,8 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | plugins [reset <name>] | reloadoffsets\n" +
-    "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors>\n" +
+    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
+    "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors> | uihover [sec]\n" +
     "           entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
@@ -183,11 +249,23 @@ void EntityBuffsCommand(string[] parts)
 void StatsCommand(string[] parts)
 {
     var max = parts.Length > 1 && int.TryParse(parts[1], out var m) ? m : 40;
-    var stats = controller.Player?.GetComponent<Poe2Overlay.Core.Entities.Components.Stats>();
-    if (stats is null) { Console.WriteLine($"Player Stats component unavailable: {controller.Status}"); return; }
+    var player = controller.Player;
+    if (player is null)
+    {
+        var addr = reader.ReadLocalPlayer();
+        var view = addr != 0 ? reader.ReadEntity(addr) : null;
+        if (view is not null)
+        {
+            var snap = new Poe2Overlay.Core.Entities.EntitySnapshot(addr, view.Id, view.Path, view.IsValid, System.Numerics.Vector3.Zero, view.Components);
+            player = new Poe2Overlay.Core.Entities.Entity(snap, memory!);
+        }
+    }
+    if (player is null) { Console.WriteLine($"Local player unavailable: {reader.Status}"); return; }
+    var stats = player.GetComponent<Poe2Overlay.Core.Entities.Components.Stats>();
+    if (stats is null) { Console.WriteLine($"Player entity 0x{player.Address:X} has no Stats component ({player.Snapshot.Components.Count} components)."); return; }
     var byItems = stats.StatsChangedByItems;
     var byBuffs = stats.StatsChangedByBuffsAndActions;
-    Console.WriteLine($"{byItems.Count} stats from items, {byBuffs.Count} from buffs/actions; weapon set {stats.CurrentWeaponIndex}; shapeshifted {stats.IsShapeshifted}; {Poe2Overlay.Core.Entities.Components.StatNames.Count} names loaded");
+    Console.WriteLine($"Stats 0x{stats.Address:X}: {byItems.Count} stats from items, {byBuffs.Count} from buffs/actions; weapon set {stats.CurrentWeaponIndex}; shapeshifted {stats.IsShapeshifted}; {Poe2Overlay.Core.Entities.Components.StatNames.Count} names loaded");
     foreach (var (label, list) in new[] { ("items", byItems), ("buffs/actions", byBuffs) })
     {
         Console.WriteLine($"-- {label} (first {max})");
@@ -256,12 +334,28 @@ void InventoryCommand(string[] p)
     }
 }
 
-void SkillsCommand()
+void SkillsCommand(string[] parts)
 {
     var player = controller!.Player;
+    if (player is null)
+    {
+        var addr = reader.ReadLocalPlayer();
+        var view = addr != 0 ? reader.ReadEntity(addr) : null;
+        if (view is not null)
+        {
+            var snap = new Poe2Overlay.Core.Entities.EntitySnapshot(addr, view.Id, view.Path, view.IsValid, System.Numerics.Vector3.Zero, view.Components);
+            player = new Poe2Overlay.Core.Entities.Entity(snap, memory!);
+        }
+    }
     if (player is null) { Console.WriteLine("Local player not available."); return; }
     var actor = player.GetComponent<Poe2Overlay.Core.Entities.Components.Actor>();
     if (actor is null) { Console.WriteLine("Player has no Actor component."); return; }
+
+    if (parts.Length > 1 && parts[1].Equals("raw", StringComparison.OrdinalIgnoreCase))
+    {
+        ProbeSkillsRaw(actor);
+        return;
+    }
 
     var skills = actor.ActiveSkills;
     Console.WriteLine($"Active skills ({skills.Count}):");
@@ -277,10 +371,69 @@ void SkillsCommand()
         Console.WriteLine($"  skill=0x{(uint)c.ActiveSkillsDatId:X8}  active={c.ActiveCooldownCount}/{c.MaxUses}  total={c.TotalCooldownTimeMs}ms  cannotUse={c.CannotBeUsed}");
 }
 
+void ProbeSkillsRaw(Poe2Overlay.Core.Entities.Components.Actor actor)
+{
+    var skillsOff = (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameOffsets.Objects.Components.ActorOffset>(nameof(GameOffsets.Objects.Components.ActorOffset.ActiveSkillsPtr));
+    var entries = memory!.ReadStdVector<GameOffsets.Objects.Components.ActiveSkillStructure>(actor.Address + skillsOff, 64);
+    Console.WriteLine($"Actor 0x{actor.Address:X} ActiveSkills vector has {entries.Length} entries (showing first {Math.Min(entries.Length, 3)}):");
+    for (var i = 0; i < Math.Min(entries.Length, 3); i++)
+    {
+        var ptr = entries[i].ActiveSkillPtr;
+        var details = memory.Read<GameOffsets.Objects.Components.ActiveSkillDetails>(ptr);
+        var geplPtr = details.GrantedEffectsPerLevelDatRow;
+        Console.WriteLine($"\n[{i}] ActiveSkillDetails 0x{ptr:X}  +0x48=0x{geplPtr:X}  UnknownId=0x{details.UnknownIdAndEquipmentInfo:X}");
+
+        var detailBytes = memory.ReadBytes(ptr, 0x70);
+        if (detailBytes is not null)
+        {
+            Console.WriteLine("  ActiveSkillDetails ptrs (0x00..0x68):");
+            for (var off = 0; off < 0x70; off += 8)
+            {
+                var cand = BitConverter.ToInt64(detailBytes, off);
+                if (cand is <= 0x10000 or >= 0x7FFFFFFFFFFF) continue;
+                var directStr = TryReadAsciiUtf16((nint)cand);
+                var derefPtr = memory.ReadPointer((nint)cand);
+                var derefStr = derefPtr != 0 ? TryReadAsciiUtf16(derefPtr) : "";
+                if (directStr.Length > 0 || derefStr.Length > 0)
+                    Console.WriteLine($"    +0x{off:X2}=0x{cand:X}" + (directStr.Length > 0 ? $"  str=\"{directStr}\"" : "") + (derefStr.Length > 0 ? $"  [+0]->\"{derefStr}\"" : ""));
+            }
+        }
+
+        if (geplPtr == 0) continue;
+        Console.WriteLine("  +0x48 table stride 0x1C (first 3 records):");
+        for (var r = 0; r < 3; r++)
+        {
+            var rec = geplPtr + r * 0x1C;
+            var strPtr = memory.ReadPointer(rec);
+            var id16 = memory.Read<ushort>(rec + 0x08);
+            var b0 = memory.Read<byte>(rec + 0x0A);
+            var b1 = memory.Read<byte>(rec + 0x0B);
+            var s = strPtr != 0 ? TryReadAsciiUtf16(strPtr) : "";
+            Console.WriteLine($"    [{r}] +0x{r * 0x1C:X2}: ptr=0x{strPtr:X} \"{s}\"  u16=0x{id16:X4}  b={b0},{b1}");
+        }
+    }
+}
+
+string TryReadAsciiUtf16(nint addr)
+{
+    if ((long)addr is <= 0x10000 or >= 0x7FFFFFFFFFFF) return "";
+    var s = memory!.ReadUtf16(addr, 48);
+    return s.Length >= 2 && s.All(c => c >= 32 && c < 127) ? s : "";
+}
+
 void ModsCommand(string[] p)
 {
     Poe2Overlay.Core.Entities.Entity? target;
-    if (p.Length > 1 && long.TryParse(p[1].TrimStart('0', 'x', 'X'), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rawAddr))
+    if (p.Length > 1 && !p[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase) && int.TryParse(p[1], out var delaySec) && delaySec is >= 1 and <= 15)
+    {
+        Console.WriteLine($"Hover an entity in game — reading in {delaySec}s...");
+        Thread.Sleep(delaySec * 1000);
+        var hoveredAfterDelay = controller!.HoveredEntity;
+        if (hoveredAfterDelay is null) { Console.WriteLine("No hovered entity after delay."); return; }
+        target = controller.EntityList.FirstOrDefault(e => e.Address == hoveredAfterDelay.Address);
+        if (target is null) { Console.WriteLine($"Hovered entity 0x{hoveredAfterDelay.Address:X} is not in EntityList."); return; }
+    }
+    else if (p.Length > 1 && long.TryParse(p[1].TrimStart('0', 'x', 'X'), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rawAddr))
     {
         var addr = (nint)rawAddr;
         var view = reader!.ReadEntity(addr);
@@ -291,7 +444,7 @@ void ModsCommand(string[] p)
     else
     {
         var hovered = controller!.HoveredEntity;
-        if (hovered is null) { Console.WriteLine("No hovered entity (pass a hex address or hover an entity in game)."); return; }
+        if (hovered is null) { Console.WriteLine("No hovered entity (pass a hex address, or a delay in seconds like 'mods 3' while hovering in game)."); return; }
         target = controller.EntityList.FirstOrDefault(e => e.Address == hovered.Address);
         if (target is null) { Console.WriteLine($"Hovered entity 0x{hovered.Address:X} is not in EntityList."); return; }
     }
@@ -311,6 +464,19 @@ void ModsCommand(string[] p)
 
 void PluginsCommand(string[] p)
 {
+    if (p.Length >= 2 && p[1].Equals("reload", StringComparison.OrdinalIgnoreCase))
+    {
+        ReloadPluginsCommand();
+        return;
+    }
+
+    if (p.Length >= 2 && p[1].Equals("resetall", StringComparison.OrdinalIgnoreCase))
+    {
+        loader!.ResetAllFaults();
+        Console.WriteLine("Reset fault counters and re-enabled all plugins.");
+        return;
+    }
+
     if (p.Length >= 3 && p[1].Equals("reset", StringComparison.OrdinalIgnoreCase))
     {
         var name = string.Join(' ', p.Skip(2));
@@ -324,10 +490,13 @@ void PluginsCommand(string[] p)
     Console.WriteLine($"Loaded plugins ({loader!.Plugins.Count}):");
     foreach (var pl in loader.Plugins)
     {
-        var disabled = loader.IsDisabled(pl) ? " [DISABLED]" : "";
+        var d = loader.GetDiagnostics(pl);
+        var disabled = d.IsDisabled ? " [DISABLED]" : "";
         var meta = PluginLoader.GetMetadata(pl);
         var info = meta is null ? "" : $"  v{meta.Version} by {meta.Author} [{meta.ApiKind}] caps={meta.Capabilities}";
-        Console.WriteLine($"  {pl.Name}{disabled}{info}");
+        var stats = $"  tick={d.LastTickMs:0.00}/{d.MaxTickMs:0.00}ms ({d.TickCount}) render={d.LastRenderMs:0.00}/{d.MaxRenderMs:0.00}ms ({d.RenderCount}) faults={d.TotalFaults}";
+        var err = string.IsNullOrEmpty(d.LastError) ? "" : $"  lastErr=[{d.LastErrorPhase}] {d.LastError}";
+        Console.WriteLine($"  {pl.Name}{disabled}{info}{stats}{err}");
     }
 }
 
@@ -335,7 +504,78 @@ void ReloadOffsetsCommand()
 {
     var path = Path.Combine(baseDir, "config", "offsets.json");
     offsets!.Reload(path);
-    Console.WriteLine($"Reloaded {path} (gameVersion={offsets.GameVersion}, expectedModuleSize={(offsets.ExpectedModuleSize is { } ms ? $"0x{ms:X}" : "unset")}).");
+    LogLine($"Reloaded {path} (gameVersion={offsets.GameVersion}, expectedModuleSize={(offsets.ExpectedModuleSize is { } ms ? $"0x{ms:X}" : "unset")}).");
+}
+
+void UiHoverCommand(string[] p)
+{
+    var delaySec = p.Length > 1 && int.TryParse(p[1], out var s) ? Math.Clamp(s, 0, 15) : 0;
+    if (delaySec > 0)
+    {
+        Console.WriteLine($"Position mouse in game — snapshotting in {delaySec}s...");
+        Thread.Sleep(delaySec * 1000);
+    }
+
+    var state = controller!.IngameState;
+    if (state is null) { Console.WriteLine("InGameState unavailable."); return; }
+
+    var gameUi = state.GameUiAddress;
+    var mouseHost = memory!.ReadPointer(state.Address + 0x2F0);
+    var bases = new (string Name, nint Addr, int Size)[]
+    {
+        ("InGameState", state.Address, 0x900),
+        ("MouseOverHost", mouseHost, 0x500),
+        ("GameUi", gameUi, 0x600),
+    };
+
+    var snap = new Dictionary<string, nint>(StringComparer.Ordinal);
+    foreach (var (name, addr, size) in bases)
+    {
+        if (addr == 0) continue;
+        var bytes = memory.ReadBytes(addr, size);
+        if (bytes is null) continue;
+        for (var off = 0; off < size; off += 8)
+            snap[$"{name}+0x{off:X3}"] = (nint)BitConverter.ToInt64(bytes, off);
+    }
+
+    if (lastUiHoverSnap.Count == 0)
+    {
+        lastUiHoverSnap = snap;
+        Console.WriteLine($"Baseline captured ({snap.Count} pointer slots across InGameState/MouseOverHost/GameUi).");
+        Console.WriteLine("Now hover an inventory item or loot label and run 'uihover 3' again to see exactly which slots changed!");
+        return;
+    }
+
+    var screen = state.ScreenSize;
+    var uiReader = controller.Ui;
+    var diffs = 0;
+    Console.WriteLine("Changed pointer slots since previous 'uihover':");
+    foreach (var (key, val) in snap)
+    {
+        if (!lastUiHoverSnap.TryGetValue(key, out var prev) || prev == val) continue;
+        // Skip module/vtable pointers and tiny integers.
+        var isHeap = (long)val is > 0x1000000 and < 0x700000000000;
+        var prevIsHeap = (long)prev is > 0x1000000 and < 0x700000000000;
+        if (!isHeap && !prevIsHeap) continue;
+
+        string hint = "";
+        if (isHeap)
+        {
+            var el = uiReader.Read(val, screen);
+            if (el is { Rect.Width: >= 10, Rect.Height: >= 10 })
+                hint = $"  [UI {el.Rect.Width:0}x{el.Rect.Height:0} vis={el.IsVisible}]";
+            else
+            {
+                var view = reader!.ReadEntity(val);
+                if (view is { Path.Length: > 4 } && view.Path.StartsWith("Metadata/", StringComparison.Ordinal))
+                    hint = $"  [Entity {view.Path}]";
+            }
+        }
+        Console.WriteLine($"  {key,-22} 0x{prev:X} -> 0x{val:X}{hint}");
+        if (++diffs >= 40) { Console.WriteLine("  ... (truncated at 40 diffs)"); break; }
+    }
+    if (diffs == 0) Console.WriteLine("  (no heap pointer changes detected)");
+    lastUiHoverSnap = snap;
 }
 
 void InspectCommand(string[] p)
@@ -359,7 +599,7 @@ void InspectCommand(string[] p)
             var deployed = actor.DeployedEntities;
             Console.WriteLine($"Actor 0x{actor.Address:X}: anim={actor.AnimationId}  skills={actor.ActiveSkillCount}  cooldowns={actor.CooldownCount}  deployed={deployed.Count}");
             foreach (var d in deployed.Take(20))
-                Console.WriteLine($"  entity={d.EntityId} skill=0x{(uint)d.ActiveSkillsDatId:X8} type={d.DeployedObjectType} count={d.Counter}");
+                Console.WriteLine($"  entity={d.EntityId} skill={d.ActiveSkillsDatId} type=0x{(uint)d.DeployedObjectType:X8} count={d.Counter}");
             break;
         }
         case "worlditems":
@@ -768,5 +1008,6 @@ else
     closeOverlay = imguiOverlay.Close;
     await imguiOverlay.Run();
 }
+lock (autoReloadGate) { autoReloadTimer?.Dispose(); autoReloadTimer = null; }
 menu.SaveAll();
 loader.ShutdownAll();

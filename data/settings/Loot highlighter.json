@@ -1,0 +1,13 @@
+{
+  "Enable": true,
+  "ShowCurrency": true,
+  "ShowUnique": true,
+  "ShowRare": true,
+  "ShowMagic": false,
+  "ShowNormal": false,
+  "ShowDistance": true,
+  "MaxDistance": 2000,
+  "AlertUnique": false,
+  "AlertCurrency": false,
+  "AlertSound": false
+}

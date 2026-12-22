@@ -44,7 +44,9 @@ public sealed record IngameStateSnapshot(
     Vector2 ScreenSize,
     IReadOnlyDictionary<string, UiElementInfo> Ui,
     nint HoveredEntityAddress,
-    uint HoveredEntityId)
+    uint HoveredEntityId,
+    nint UiHoverAddress = 0,
+    nint UiHoverItemAddress = 0)
 {
     public bool HasCamera => !WorldToScreen.Equals(default(Matrix4x4)) && ScreenSize.X > 0 && ScreenSize.Y > 0;
 
@@ -121,6 +123,8 @@ public sealed class IngameStateReader
     private readonly MemoryReader _mem;
     private readonly UiElementReader _ui;
     private readonly int _entityId;
+    private readonly int? _uiHoverOffset;
+    private readonly int? _uiHoverItemOffset;
 
     public IngameStateReader(GameReader game, MemoryReader mem, UiElementReader ui, OffsetStore offsets)
     {
@@ -128,6 +132,8 @@ public sealed class IngameStateReader
         _mem = mem;
         _ui = ui;
         _entityId = offsets.Offset("Entity", "Id");
+        _uiHoverOffset = offsets.TryOffset("InGameState", "UIHover");
+        _uiHoverItemOffset = offsets.TryOffset("UIHover", "Entity");
     }
 
     /// <summary>
@@ -159,7 +165,16 @@ public sealed class IngameStateReader
         if (sub != 0) hovered = _mem.ReadPointer(sub + HoveredEntityAt);
         if (hovered != 0) hoveredId = _mem.Read<uint>(hovered + _entityId);
 
-        return new IngameStateSnapshot(ingame, gameUi, matrix, screen, ui, hovered, hoveredId);
+        nint uiHover = 0;
+        nint uiHoverItem = 0;
+        if (_uiHoverOffset is { } hoverOff)
+        {
+            uiHover = _mem.ReadPointer(ingame + hoverOff);
+            if (uiHover != 0 && _uiHoverItemOffset is { } itemOff)
+                uiHoverItem = _mem.ReadPointer(uiHover + itemOff);
+        }
+
+        return new IngameStateSnapshot(ingame, gameUi, matrix, screen, ui, hovered, hoveredId, uiHover, uiHoverItem);
     }
 
     /// <summary>The camera matrix alone (two reads); all zeros when it cannot be read.</summary>

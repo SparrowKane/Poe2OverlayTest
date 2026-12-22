@@ -1,5 +1,5 @@
 {
-  "Enable": true,
+  "Enable": false,
   "LogHovered": true,
   "LogNearby": true,
   "NearbyRange": 800,

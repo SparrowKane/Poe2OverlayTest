@@ -52,6 +52,12 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
     /// <summary>Where this plugin's settings are saved (available from Initialise on).</summary>
     protected string SettingsPath => _settingsPath;
 
+    /// <summary>Scoped local file storage under <c>data/plugin-storage/&lt;plugin&gt;/</c> (available from OnLoad on).</summary>
+    protected PluginStorage? Storage { get; private set; }
+
+    /// <summary>Rate-limited audio and log notifier (available from OnLoad on).</summary>
+    protected PluginNotifier? Notifier { get; private set; }
+
     public virtual string PluginName => GetType().Name;
     public string Name => PluginName;
 
@@ -92,6 +98,8 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
         var safeName = string.Concat(PluginName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         _settingsPath = Path.Combine(context.DataDirectory, "settings", safeName + ".json");
         Settings = SettingsStore.Load<TSettings>(_settingsPath, context.Log);
+        Storage = context.Storage;
+        Notifier = context.Notifier;
         // Only plugins that override a callback cause the entity list to be read.
         _wantsEntityEvents = WantsEntityEvents;
         OnLoad();

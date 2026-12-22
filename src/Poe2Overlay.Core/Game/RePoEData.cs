@@ -60,7 +60,13 @@ public static class RePoEData
     private static volatile IReadOnlyDictionary<string, RePoEWorldArea> _worldAreas =
         new Dictionary<string, RePoEWorldArea>(StringComparer.OrdinalIgnoreCase);
 
+    private static volatile IReadOnlyDictionary<string, RePoEWorldArea> _worldAreasByName =
+        new Dictionary<string, RePoEWorldArea>(StringComparer.OrdinalIgnoreCase);
+
     private static volatile IReadOnlyDictionary<string, RePoEBaseItem> _baseItems =
+        new Dictionary<string, RePoEBaseItem>(StringComparer.OrdinalIgnoreCase);
+
+    private static volatile IReadOnlyDictionary<string, RePoEBaseItem> _baseItemsByName =
         new Dictionary<string, RePoEBaseItem>(StringComparer.OrdinalIgnoreCase);
 
     private static volatile IReadOnlyDictionary<string, RePoEBuff> _buffs =
@@ -96,16 +102,7 @@ public static class RePoEData
     public static bool TryFindBaseItemByName(string name, out RePoEBaseItem item)
     {
         if (!string.IsNullOrEmpty(name))
-        {
-            foreach (var candidate in _baseItems.Values)
-            {
-                if (candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    item = candidate;
-                    return true;
-                }
-            }
-        }
+            return _baseItemsByName.TryGetValue(name, out item!);
         item = null!;
         return false;
     }
@@ -113,16 +110,7 @@ public static class RePoEData
     public static bool TryFindWorldAreaByName(string name, out RePoEWorldArea area)
     {
         if (!string.IsNullOrEmpty(name))
-        {
-            foreach (var candidate in _worldAreas.Values)
-            {
-                if (candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    area = candidate;
-                    return true;
-                }
-            }
-        }
+            return _worldAreasByName.TryGetValue(name, out area!);
         area = null!;
         return false;
     }
@@ -159,13 +147,14 @@ public static class RePoEData
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
 
             var dict = new Dictionary<string, RePoEWorldArea>(StringComparer.OrdinalIgnoreCase);
+            var byName = new Dictionary<string, RePoEWorldArea>(StringComparer.OrdinalIgnoreCase);
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
                 var el = prop.Value;
                 if (el.ValueKind != JsonValueKind.Object) continue;
                 var id = GetString(el, "id");
                 if (string.IsNullOrEmpty(id)) id = prop.Name;
-                dict[id] = new RePoEWorldArea(
+                var area = new RePoEWorldArea(
                     Id: id,
                     Name: GetString(el, "name"),
                     Act: GetInt(el, "act"),
@@ -173,9 +162,13 @@ public static class RePoEData
                     IsTown: GetBool(el, "is_town"),
                     HasWaypoint: GetBool(el, "has_waypoint"),
                     Tags: GetStringArray(el, "tags"));
+                dict[id] = area;
+                if (!string.IsNullOrEmpty(area.Name))
+                    byName.TryAdd(area.Name, area);
             }
 
             _worldAreas = dict;
+            _worldAreasByName = byName;
             log?.Invoke($"[repoe] loaded {dict.Count} world areas from {Path.GetFileName(path)}");
         }
         catch (Exception ex)
@@ -192,6 +185,7 @@ public static class RePoEData
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
 
             var dict = new Dictionary<string, RePoEBaseItem>(StringComparer.OrdinalIgnoreCase);
+            var byName = new Dictionary<string, RePoEBaseItem>(StringComparer.OrdinalIgnoreCase);
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
                 var el = prop.Value;
@@ -206,7 +200,7 @@ public static class RePoEData
                     chargesPerUse = GetInt(props, "charges_per_use");
                     durationMs = GetInt(props, "duration");
                 }
-                dict[id] = new RePoEBaseItem(
+                var item = new RePoEBaseItem(
                     Id: id,
                     Name: GetString(el, "name"),
                     ItemClass: GetString(el, "item_class"),
@@ -220,9 +214,13 @@ public static class RePoEData
                     ChargesMax: chargesMax,
                     ChargesPerUse: chargesPerUse,
                     DurationMs: durationMs);
+                dict[id] = item;
+                if (!string.IsNullOrEmpty(item.Name))
+                    byName.TryAdd(item.Name, item);
             }
 
             _baseItems = dict;
+            _baseItemsByName = byName;
             log?.Invoke($"[repoe] loaded {dict.Count} base items from {Path.GetFileName(path)}");
         }
         catch (Exception ex)

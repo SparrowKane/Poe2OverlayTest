@@ -150,30 +150,119 @@ try
           }
         }
         """);
+    File.WriteAllText(Path.Combine(tempDir, "world_areas.json"), """
+        {
+          "G1_1": {
+            "name": "The Riverbank",
+            "act": 1,
+            "area_level": 1,
+            "is_town": false,
+            "has_waypoint": false,
+            "tags": ["area_with_water"]
+          }
+        }
+        """);
+    File.WriteAllText(Path.Combine(tempDir, "base_items.json"), """
+        {
+          "Metadata/Items/Currency/CurrencyRerollRare": {
+            "name": "Chaos Orb",
+            "item_class": "StackableCurrency",
+            "inventory_width": 1,
+            "inventory_height": 1,
+            "drop_level": 12,
+            "tags": ["currency"]
+          }
+        }
+        """);
+    File.WriteAllText(Path.Combine(tempDir, "buffs.json"), """
+        {
+          "tailwind": {
+            "name": "Tailwind",
+            "description": "Increased Action Speed",
+            "category": "Buff",
+            "invisible": false,
+            "removable": true,
+            "stats": ["action_speed_+%"]
+          }
+        }
+        """);
 
     RePoEData.LoadFromDirectory(tempDir);
     Check("RePoEData.TryGetMod(\"Strength1\")",
         RePoEData.TryGetMod("Strength1", out var mod) && mod.Name == "of the Brute" && mod.Stats.Count == 1);
     Check("RePoEData.TryGetStat(\"additional_strength\")",
         RePoEData.TryGetStat("additional_strength", out var stat) && stat.Semantic == "value");
+    Check("RePoEData.TryGetWorldArea(\"G1_1\")",
+        RePoEData.TryGetWorldArea("G1_1", out var area) && area.Name == "The Riverbank" && area.Act == 1);
+    Check("RePoEData.TryGetBaseItem(\"Chaos Orb\")",
+        RePoEData.TryGetBaseItem("Metadata/Items/Currency/CurrencyRerollRare", out var item) && item.Name == "Chaos Orb");
+    Check("RePoEData.TryGetBuff(\"tailwind\")",
+        RePoEData.TryGetBuff("tailwind", out var buff) && buff.Name == "Tailwind" && buff.Removable);
+    Check("RePoEData.TryFindBaseItemByName hits case-insensitively",
+        RePoEData.TryFindBaseItemByName("chaos orb", out var byNameItem) && byNameItem.Id == "Metadata/Items/Currency/CurrencyRerollRare");
+    Check("RePoEData.TryFindBaseItemByName returns false on miss",
+        !RePoEData.TryFindBaseItemByName("Nonexistent Item", out _));
+    Check("RePoEData.TryFindWorldAreaByName hits case-insensitively",
+        RePoEData.TryFindWorldAreaByName("the riverbank", out var byNameArea) && byNameArea.Id == "G1_1");
+    Check("RePoEData.TryFindWorldAreaByName returns false on miss",
+        !RePoEData.TryFindWorldAreaByName("Nonexistent Area", out _));
 }
 finally
 {
     Directory.Delete(tempDir, recursive: true);
 }
 
-Console.WriteLine("\n=== 3. PluginLoader Fault Isolation & Metadata Tests ===");
+Console.WriteLine("\n=== 3. PluginLoader Fault Isolation, Diagnostics & Capabilities Tests ===");
 var loader = new PluginLoader();
 var faulty = new FaultyPlugin();
 var field = typeof(PluginLoader).GetField("_plugins", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
 ((List<IPlugin>)field.GetValue(loader)!).Add(faulty);
 
 for (var i = 0; i < 12; i++) loader.Tick();
-Check("FaultyPlugin auto-disabled after 10 consecutive faults", loader.IsDisabled(faulty));
+var diag = loader.GetDiagnostics(faulty);
+Check("FaultyPlugin auto-disabled after 10 consecutive faults", loader.IsDisabled(faulty) && diag.IsDisabled);
 Check("FaultyPlugin stopped ticking after disable", faulty.TickCalls == 10, $"TickCalls={faulty.TickCalls}");
+Check("GetDiagnostics tracks TotalFaults and ConsecutiveFaults", diag.TotalFaults == 10 && diag.ConsecutiveFaults == 10);
+Check("GetDiagnostics tracks TickCount, LastTickMs, and MaxTickMs",
+    diag.TickCount == 10 && diag.LastTickMs >= 0 && diag.MaxTickMs >= diag.LastTickMs);
+Check("GetDiagnostics records LastError and LastErrorPhase",
+    diag.LastErrorPhase == "Tick" && diag.LastError?.Contains("InvalidOperationException: boom") == true);
+
+loader.ResetTimings();
+var afterTimingReset = loader.GetDiagnostics(faulty);
+Check("ResetTimings clears MaxTickMs and MaxRenderMs",
+    afterTimingReset.MaxTickMs == 0 && afterTimingReset.MaxRenderMs == 0);
+
 loader.ResetFaults(faulty);
-Check("ResetFaults re-enables plugin", !loader.IsDisabled(faulty));
+var afterReset = loader.GetDiagnostics(faulty);
+Check("ResetFaults re-enables plugin and clears consecutive faults", !afterReset.IsDisabled && afterReset.ConsecutiveFaults == 0);
+Check("ResetFaults preserves historical TotalFaults", afterReset.TotalFaults == 10);
+
+loader.Render(new NullCanvas());
+var afterRender = loader.GetDiagnostics(faulty);
+Check("Render fault recorded in diagnostics", afterRender.RenderCount == 1 && afterRender.LastErrorPhase == "Render");
+
+for (var i = 0; i < 10; i++) loader.Tick();
+Check("FaultyPlugin disabled again after consecutive faults", loader.IsDisabled(faulty));
+loader.ResetAllFaults();
+Check("ResetAllFaults re-enables disabled plugins", !loader.IsDisabled(faulty));
 Check("GetMetadata returns IPluginMetadata", PluginLoader.GetMetadata(faulty)?.ApiKind == PluginApiKind.Core);
+
+var baseCtx = new PluginContext
+{
+    Memory = null!,
+    Offsets = null!,
+    Player = null!,
+    Game = null!,
+    DataDirectory = Path.GetTempPath(),
+    Log = _ => { },
+    Controller = null!,
+};
+var localCtx = PluginLoader.CreatePluginContext(baseCtx, "LocalOnly", PluginCapabilities.LocalStorage);
+var netCtx = PluginLoader.CreatePluginContext(baseCtx, "WithNet", PluginCapabilities.Network);
+Check("CreatePluginContext omits Http without Network capability", localCtx.Http is null);
+Check("CreatePluginContext provides Http with Network capability", netCtx.Http is not null);
+Check("CreatePluginContext provides scoped Storage", localCtx.Storage is not null && netCtx.Storage is not null);
 
 Console.WriteLine("\n=== 4. OffsetStore & SettingsStore Round-Trip Tests ===");
 var storeTemp = Path.Combine(Path.GetTempPath(), $"poe2overlay_store_{Guid.NewGuid():N}");
@@ -200,16 +289,59 @@ try
     store.Reload(offsetsPath);
     Check("OffsetStore.Reload updates version", store.GameVersion == "v2");
     Check("OffsetStore.Reload updates module size", store.ExpectedModuleSize == 0x2000);
+    Check("OffsetStore.TryOffset returns null for missing field", store.TryOffset("Sample", "DoesNotExist") is null);
+    var missingThrew = false;
+    try { _ = store.Value("Sample", "DoesNotExist"); }
+    catch (KeyNotFoundException) { missingThrew = true; }
+    Check("OffsetStore.Value throws KeyNotFoundException for missing field", missingThrew);
 
     var settingsPath = Path.Combine(storeTemp, "SamplePlugin.json");
     var settings = new SampleSettings();
     settings.Enable.Value = false;
     settings.MaxRange.Value = 42;
+    settings.Scale.Value = 1.75f;
+    settings.Label.Value = "CustomLabel";
+    settings.Mode.Value = "Beta";
     SettingsStore.Save(settings, settingsPath);
 
     var reloaded = SettingsStore.Load<SampleSettings>(settingsPath);
     Check("SettingsStore round-trips ToggleNode", !reloaded.Enable.Value);
     Check("SettingsStore round-trips RangeNode<int>", reloaded.MaxRange.Value == 42);
+    Check("SettingsStore round-trips RangeNode<float>", MathF.Abs(reloaded.Scale.Value - 1.75f) < 0.001f);
+    Check("SettingsStore round-trips TextNode", reloaded.Label.Value == "CustomLabel");
+    Check("SettingsStore round-trips ListNode", reloaded.Mode.Value == "Beta");
+
+    var corruptPath = Path.Combine(storeTemp, "CorruptPlugin.json");
+    File.WriteAllText(corruptPath, "{ invalid json !!!");
+    var fallback = SettingsStore.Load<SampleSettings>(corruptPath);
+    Check("SettingsStore falls back to defaults on corrupt JSON", fallback.Enable.Value && fallback.MaxRange.Value == 10);
+    Check("SettingsStore preserves corrupt file as .corrupt", File.Exists(corruptPath + ".corrupt"));
+
+    var bakPath = Path.Combine(storeTemp, "BackupRecovery.json");
+    var bakSettings = new SampleSettings();
+    bakSettings.MaxRange.Value = 77;
+    SettingsStore.Save(bakSettings, bakPath);
+    bakSettings.MaxRange.Value = 99;
+    SettingsStore.Save(bakSettings, bakPath); // creates .bak with MaxRange = 77
+    File.WriteAllText(bakPath, "{ broken !");
+    var restored = SettingsStore.Load<SampleSettings>(bakPath);
+    Check("SettingsStore restores from .bak on corrupt JSON", restored.MaxRange.Value == 77);
+
+    var logBuf = new LogBuffer(capacity: 3);
+    logBuf.Add("one");
+    logBuf.Add("two");
+    logBuf.Add("three");
+    logBuf.Add("four");
+    var snap = logBuf.Snapshot();
+    Check("LogBuffer keeps most recent N entries in order",
+        snap.Length == 3 && snap[0].EndsWith("two") && snap[2].EndsWith("four"));
+    logBuf.Clear();
+    Check("LogBuffer.Clear empties buffer", logBuf.Snapshot().Length == 0);
+
+    var badCapThrew = false;
+    try { _ = new LogBuffer(0); }
+    catch (ArgumentOutOfRangeException) { badCapThrew = true; }
+    Check("LogBuffer rejects non-positive capacity", badCapThrew);
 
     Console.WriteLine("\n=== 5. PluginServices (Storage & Notifier) Tests ===");
     var storage = new PluginStorage(storeTemp, "My:Test/Plugin");
@@ -219,6 +351,18 @@ try
     storage.AppendLine("events.log", "line1");
     Check("PluginStorage.AppendLine writes file", storage.ReadText("events.log")?.Contains("line1") == true);
     Check("PluginStorage.ListFiles enumerates files", storage.ListFiles().Count == 2);
+
+    var concurrencyErrors = 0;
+    Parallel.For(0, 40, i =>
+    {
+        try
+        {
+            storage.WriteText("concurrent.txt", $"val-{i}");
+            storage.AppendLine("concurrent.log", $"entry-{i}");
+        }
+        catch { Interlocked.Increment(ref concurrencyErrors); }
+    });
+    Check("PluginStorage handles concurrent WriteText and AppendLine", concurrencyErrors == 0);
 
     var blocked = false;
     try { storage.ResolvePath("../escape.txt"); }
@@ -235,6 +379,45 @@ finally
     Directory.Delete(storeTemp, recursive: true);
 }
 
+Console.WriteLine("\n=== 6. PluginLoader Collectible Dependency Resolution Tests ===");
+var hostPluginsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Poe2Overlay.Host", "bin", "Release", "net10.0-windows", "plugins"));
+if (Directory.Exists(hostPluginsDir) &&
+    File.Exists(Path.Combine(hostPluginsDir, "ExileCore2Demo.dll")) &&
+    File.Exists(Path.Combine(hostPluginsDir, "Poe2Overlay.Compat.ExileCore2.dll")) &&
+    File.Exists(Path.Combine(hostPluginsDir, "GameHelper2Demo.dll")) &&
+    File.Exists(Path.Combine(hostPluginsDir, "Poe2Overlay.Compat.GameHelper2.dll")))
+{
+    var loadLogs = new List<string>();
+    var loadCtx = new PluginContext
+    {
+        Memory = null!,
+        Offsets = null!,
+        Player = null!,
+        Game = null!,
+        DataDirectory = Path.GetTempPath(),
+        Log = loadLogs.Add,
+        Controller = null!,
+    };
+    var collectLoader = new PluginLoader();
+    collectLoader.LoadFromCollectible(hostPluginsDir, loadCtx);
+    var missingAsm = loadLogs.Where(l =>
+        l.Contains("Could not load file or assembly", StringComparison.OrdinalIgnoreCase) ||
+        l.Contains("Unable to load one or more of the requested types", StringComparison.OrdinalIgnoreCase)).ToList();
+    Check("LoadFromCollectible resolves sibling compat assemblies", missingAsm.Count == 0, string.Join(" | ", missingAsm));
+
+    loadLogs.Clear();
+    collectLoader.ReloadCollectible(hostPluginsDir, loadCtx);
+    var missingAsmReload = loadLogs.Where(l =>
+        l.Contains("Could not load file or assembly", StringComparison.OrdinalIgnoreCase) ||
+        l.Contains("Unable to load one or more of the requested types", StringComparison.OrdinalIgnoreCase)).ToList();
+    Check("ReloadCollectible resolves sibling compat assemblies", missingAsmReload.Count == 0, string.Join(" | ", missingAsmReload));
+    collectLoader.ShutdownAll();
+}
+else
+{
+    Console.WriteLine("  [SKIP] Host Release plugins directory not found for compat resolution check.");
+}
+
 Console.WriteLine($"\nRESULTS: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
@@ -242,6 +425,19 @@ sealed class SampleSettings
 {
     public ToggleNode Enable { get; set; } = new(true);
     public RangeNode<int> MaxRange { get; set; } = new(10, 0, 100);
+    public RangeNode<float> Scale { get; set; } = new(1.0f, 0.5f, 3.0f);
+    public TextNode Label { get; set; } = new("Default");
+    public ListNode Mode { get; set; } = new("Alpha") { Values = new() { "Alpha", "Beta", "Gamma" } };
+}
+
+sealed class NullCanvas : IOverlayCanvas
+{
+    public System.Numerics.Vector2 ScreenSize => new(1920, 1080);
+    public bool SupportsImGui => false;
+    public void Text(float x, float y, string text, uint colorArgb = 0xFFFFFFFF) { }
+    public void Rect(float x, float y, float w, float h, uint colorArgb, bool filled = false) { }
+    public void Line(float x1, float y1, float x2, float y2, uint colorArgb, float thickness = 1f) { }
+    public System.Numerics.Vector2 MeasureText(string text) => System.Numerics.Vector2.Zero;
 }
 
 sealed class FaultyPlugin : IPlugin, IPluginMetadata
@@ -255,6 +451,6 @@ sealed class FaultyPlugin : IPlugin, IPluginMetadata
     public PluginCapabilities Capabilities => PluginCapabilities.LocalStorage;
     public void Initialize(PluginContext context) { }
     public void Tick() { TickCalls++; throw new InvalidOperationException("boom"); }
-    public void Render(IOverlayCanvas canvas) { }
+    public void Render(IOverlayCanvas canvas) { throw new InvalidOperationException("render-boom"); }
     public void Shutdown() { }
 }

@@ -20,6 +20,9 @@ public sealed class CoreSettings
     [Menu("Keep plugins visible unfocused", "Keep plugin overlays and on-screen drawings visible even when the game is not in focus.")]
     public ToggleNode KeepPluginsOnTop { get; set; } = new(false);
 
+    [Menu("Auto-reload plugins", "Watch the plugins/ folder and automatically reload plugins when a DLL changes.")]
+    public ToggleNode AutoReloadPlugins { get; set; } = new(false);
+
     // Remembered window state. Plain properties are saved but not drawn in the menu.
     public string SelectedTab { get; set; } = ""; // plugin name, or empty for the Settings tab
     public float WindowX { get; set; } = 60;
@@ -28,18 +31,99 @@ public sealed class CoreSettings
     public float WindowHeight { get; set; } = 520;
 }
 
+/// <summary>Thread-safe ring buffer of recent log lines for display in the overlay Diagnostics tab.</summary>
+public sealed class LogBuffer
+{
+    private readonly string[] _entries;
+    private readonly object _gate = new();
+    private int _next;
+    private int _count;
+
+    public LogBuffer(int capacity = 200)
+    {
+        if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
+        _entries = new string[capacity];
+    }
+
+    public void Add(string message)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        lock (_gate)
+        {
+            _entries[_next] = line;
+            _next = (_next + 1) % _entries.Length;
+            if (_count < _entries.Length) _count++;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            Array.Clear(_entries, 0, _entries.Length);
+            _next = 0;
+            _count = 0;
+        }
+    }
+
+    public string[] Snapshot()
+    {
+        lock (_gate)
+        {
+            var result = new string[_count];
+            var start = (_next - _count + _entries.Length) % _entries.Length;
+            for (var i = 0; i < _count; i++)
+                result[i] = _entries[(start + i) % _entries.Length];
+            return result;
+        }
+    }
+}
+
+/// <summary>Optional diagnostics hooks surfaced in <see cref="OverlayMenu"/>'s Diagnostics tab.</summary>
+public sealed class OverlayDiagnosticsContext
+{
+    public LogBuffer? Logs { get; init; }
+    public Func<string>? StatusText { get; init; }
+    public Action? ReloadOffsets { get; init; }
+    public Action? ReloadPlugins { get; init; }
+}
+
 /// <summary>Draws one ImGui window with a section per plugin that implements <see cref="ISettingsPlugin"/>.</summary>
 public sealed class OverlayMenu
 {
+    private const string DiagnosticsTabId = "__diagnostics__";
+
     private readonly Func<IReadOnlyList<IPlugin>> _plugins;
+    private readonly PluginLoader? _pluginLoader;
+    private readonly OverlayDiagnosticsContext? _diagnostics;
     private readonly string _corePath;
     private readonly Action<string> _log;
     private readonly CoreSettings _core;
+    private readonly Dictionary<string, string> _lastSettingsErrors = new(StringComparer.Ordinal);
+    private string _pluginFilter = "";
+    private string _logFilter = "";
     private bool _open;
 
     public OverlayMenu(Func<IReadOnlyList<IPlugin>> plugins, string dataDirectory, Action<string> log)
+        : this(plugins, dataDirectory, log, pluginLoader: null, diagnostics: null)
+    {
+    }
+
+    public OverlayMenu(Func<IReadOnlyList<IPlugin>> plugins, string dataDirectory, Action<string> log, PluginLoader? pluginLoader)
+        : this(plugins, dataDirectory, log, pluginLoader, diagnostics: null)
+    {
+    }
+
+    public OverlayMenu(
+        Func<IReadOnlyList<IPlugin>> plugins,
+        string dataDirectory,
+        Action<string> log,
+        PluginLoader? pluginLoader,
+        OverlayDiagnosticsContext? diagnostics)
     {
         _plugins = plugins;
+        _pluginLoader = pluginLoader;
+        _diagnostics = diagnostics;
         _log = log;
         _corePath = Path.Combine(dataDirectory, "settings", "Core.json");
         _core = SettingsStore.Load<CoreSettings>(_corePath, log);
@@ -52,6 +136,7 @@ public sealed class OverlayMenu
 
     public bool KeepGuiOnTop => _core.KeepGuiOnTop.Value;
     public bool KeepPluginsOnTop => _core.KeepPluginsOnTop.Value;
+    public bool AutoReloadPlugins => _core.AutoReloadPlugins.Value;
 
     /// <summary>Handles the menu toggle hotkey when the UI itself is not being drawn.</summary>
     public void PollHotkey()
@@ -80,14 +165,27 @@ public sealed class OverlayMenu
             (_core.WindowX, _core.WindowY, _core.WindowWidth, _core.WindowHeight) = (position.X, position.Y, size.X, size.Y);
 
             var settingsPlugins = _plugins().OfType<ISettingsPlugin>().ToList();
+            var showDiagnostics = _pluginLoader is not null && string.Equals(_core.SelectedTab, DiagnosticsTabId, StringComparison.Ordinal);
             // A saved tab whose plugin is missing shows Settings, but is kept for when the plugin returns.
-            var activePlugin = settingsPlugins.FirstOrDefault(p => string.Equals(p.Name, _core.SelectedTab, StringComparison.Ordinal));
+            var activePlugin = showDiagnostics
+                ? null
+                : settingsPlugins.FirstOrDefault(p => string.Equals(p.Name, _core.SelectedTab, StringComparison.Ordinal));
 
-            // Left sidebar: Settings tab, separator, then plugin tabs (ExileApi style).
+            // Left sidebar: Settings tab, optional Diagnostics tab, separator, search filter, then plugin tabs.
             if (ImGui.BeginChild("##sidebar", new Vector2(180, 0), ImGuiChildFlags.Borders))
             {
-                if (ImGui.Selectable("Settings##tab_core", activePlugin is null))
+                if (ImGui.Selectable("Settings##tab_core", !showDiagnostics && activePlugin is null))
                     _core.SelectedTab = "";
+
+                if (_pluginLoader is not null)
+                {
+                    var disabledCount = _plugins().Count(p => _pluginLoader.IsDisabled(p));
+                    var diagLabel = disabledCount > 0 ? $"Diagnostics ({disabledCount}!)##tab_diag" : "Diagnostics##tab_diag";
+                    if (disabledCount > 0) ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.45f, 0.45f, 1f));
+                    if (ImGui.Selectable(diagLabel, showDiagnostics))
+                        _core.SelectedTab = DiagnosticsTabId;
+                    if (disabledCount > 0) ImGui.PopStyleColor();
+                }
 
                 if (settingsPlugins.Count > 0)
                 {
@@ -95,11 +193,25 @@ public sealed class OverlayMenu
                     ImGui.Separator();
                     ImGui.Spacing();
 
+                    if (settingsPlugins.Count >= 4)
+                    {
+                        ImGui.SetNextItemWidth(-1);
+                        ImGui.InputTextWithHint("##plugin_filter", "Filter plugins...", ref _pluginFilter, 64);
+                        ImGui.Spacing();
+                    }
+
                     foreach (var sp in settingsPlugins)
                     {
+                        if (!string.IsNullOrWhiteSpace(_pluginFilter) &&
+                            !sp.Name.Contains(_pluginFilter, StringComparison.OrdinalIgnoreCase))
+                            continue;
+
                         var selected = string.Equals(_core.SelectedTab, sp.Name, StringComparison.Ordinal);
+                        var isDisabled = sp is IPlugin pluginRef && _pluginLoader?.IsDisabled(pluginRef) == true;
+                        if (isDisabled) ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.45f, 0.45f, 1f));
                         if (ImGui.Selectable($"{sp.Name}##tab_{sp.Name}", selected))
                             _core.SelectedTab = sp.Name;
+                        if (isDisabled) ImGui.PopStyleColor();
                     }
                 }
             }
@@ -110,7 +222,11 @@ public sealed class OverlayMenu
             // Right pane: active tab's settings.
             if (ImGui.BeginChild("##content", Vector2.Zero, ImGuiChildFlags.Borders))
             {
-                if (activePlugin is null)
+                if (showDiagnostics && _pluginLoader is not null)
+                {
+                    DrawDiagnostics(_pluginLoader);
+                }
+                else if (activePlugin is null)
                 {
                     ImGui.TextUnformatted("Settings");
                     ImGui.Separator();
@@ -127,8 +243,21 @@ public sealed class OverlayMenu
                     ImGui.Separator();
                     ImGui.Spacing();
                     ImGui.PushID(activePlugin.Name);
-                    try { activePlugin.DrawSettings(); }
-                    catch (Exception ex) { ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"Settings error: {ex.Message}"); }
+                    try
+                    {
+                        activePlugin.DrawSettings();
+                        _lastSettingsErrors.Remove(activePlugin.Name);
+                    }
+                    catch (Exception ex)
+                    {
+                        var message = $"{ex.GetType().Name}: {ex.Message}";
+                        if (!_lastSettingsErrors.TryGetValue(activePlugin.Name, out var prev) || prev != message)
+                        {
+                            _lastSettingsErrors[activePlugin.Name] = message;
+                            _log($"[menu] {activePlugin.Name}.DrawSettings threw: {message}");
+                        }
+                        ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"Settings error: {ex.Message}");
+                    }
                     ImGui.PopID();
                 }
             }
@@ -137,6 +266,170 @@ public sealed class OverlayMenu
         ImGui.End();
 
         if (!open) { _open = false; SaveAll(); }
+    }
+
+    private void DrawDiagnostics(PluginLoader loader)
+    {
+        var plugins = _plugins().ToArray();
+        var snapshots = plugins.Select(p => (Plugin: p, Diag: loader.GetDiagnostics(p))).ToArray();
+        var disabledCount = snapshots.Count(s => s.Diag.IsDisabled);
+        var totalFaults = snapshots.Sum(s => s.Diag.TotalFaults);
+
+        ImGui.TextUnformatted("Diagnostics");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.TextUnformatted($"Overlay FPS: {ImGui.GetIO().Framerate:0.0} (limit {_core.OverlayFps.Value})");
+        if (_diagnostics?.StatusText is { } statusFn)
+        {
+            var status = statusFn();
+            if (!string.IsNullOrWhiteSpace(status))
+                ImGui.TextDisabled(status);
+        }
+        if (_diagnostics?.ReloadOffsets is { } reloadFn)
+        {
+            if (ImGui.SmallButton("Reload offsets"))
+            {
+                try { reloadFn(); }
+                catch (Exception ex) { _log($"[menu] reload offsets failed: {ex.Message}"); }
+            }
+            ImGui.SameLine();
+        }
+        if (_diagnostics?.ReloadPlugins is { } reloadPluginsFn)
+        {
+            if (ImGui.SmallButton("Reload plugins"))
+            {
+                try { reloadPluginsFn(); }
+                catch (Exception ex) { _log($"[menu] reload plugins failed: {ex.Message}"); }
+            }
+            ImGui.SameLine();
+        }
+        if (ImGui.SmallButton("Reset timings"))
+            loader.ResetTimings();
+        ImGui.SameLine();
+        var autoReload = _core.AutoReloadPlugins.Value;
+        if (ImGui.Checkbox("Auto-reload", ref autoReload))
+            _core.AutoReloadPlugins.Value = autoReload;
+
+        ImGui.TextUnformatted($"Plugins: {plugins.Length} loaded, {disabledCount} disabled, {totalFaults} total faults");
+        if (disabledCount > 0 || snapshots.Any(s => s.Diag.ConsecutiveFaults > 0))
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Reset all faults"))
+                loader.ResetAllFaults();
+        }
+
+        ImGui.Spacing();
+        if (plugins.Length == 0)
+        {
+            ImGui.TextDisabled("No plugins loaded.");
+        }
+        else
+        {
+            var tableHeight = _diagnostics?.Logs is not null ? ImGui.GetContentRegionAvail().Y * 0.55f : 0f;
+            var flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY;
+            if (ImGui.BeginTable("##plugin_diag_table", 6, flags, new Vector2(0, tableHeight)))
+            {
+                ImGui.TableSetupColumn("Plugin", ImGuiTableColumnFlags.WidthFixed, 130);
+                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, 68);
+                ImGui.TableSetupColumn("Tick (ms)", ImGuiTableColumnFlags.WidthFixed, 92);
+                ImGui.TableSetupColumn("Render (ms)", ImGuiTableColumnFlags.WidthFixed, 96);
+                ImGui.TableSetupColumn("Faults", ImGuiTableColumnFlags.WidthFixed, 68);
+                ImGui.TableSetupColumn("Last Error / Actions", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableHeadersRow();
+
+                foreach (var (plugin, d) in snapshots)
+                {
+                    ImGui.TableNextRow();
+                    ImGui.PushID(plugin.Name);
+
+                    ImGui.TableSetColumnIndex(0);
+                    var meta = PluginLoader.GetMetadata(plugin);
+                    ImGui.TextUnformatted(plugin.Name);
+                    if (meta is not null && ImGui.IsItemHovered())
+                        ImGui.SetTooltip($"{plugin.Name} v{meta.Version} by {meta.Author}\nAPI: {meta.ApiKind}\nCaps: {meta.Capabilities}\nTicks: {d.TickCount}  Renders: {d.RenderCount}");
+
+                    ImGui.TableSetColumnIndex(1);
+                    if (d.IsDisabled)
+                        ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), "DISABLED");
+                    else
+                        ImGui.TextColored(new Vector4(0.45f, 0.9f, 0.55f, 1f), "Active");
+
+                    ImGui.TableSetColumnIndex(2);
+                    ImGui.TextUnformatted($"{d.LastTickMs:0.00} / {d.MaxTickMs:0.00}");
+
+                    ImGui.TableSetColumnIndex(3);
+                    ImGui.TextUnformatted($"{d.LastRenderMs:0.00} / {d.MaxRenderMs:0.00}");
+
+                    ImGui.TableSetColumnIndex(4);
+                    if (d.TotalFaults > 0)
+                        ImGui.TextColored(new Vector4(1f, 0.75f, 0.35f, 1f), $"{d.TotalFaults} ({d.ConsecutiveFaults})");
+                    else
+                        ImGui.TextUnformatted("0");
+
+                    ImGui.TableSetColumnIndex(5);
+                    if (d.IsDisabled || d.ConsecutiveFaults > 0)
+                    {
+                        if (ImGui.SmallButton("Reset"))
+                            loader.ResetFaults(plugin);
+                        if (!string.IsNullOrEmpty(d.LastError))
+                        {
+                            ImGui.SameLine();
+                            ImGui.TextDisabled($"[{d.LastErrorPhase}] {d.LastError}");
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(d.LastError))
+                    {
+                        ImGui.TextDisabled($"[{d.LastErrorPhase}] {d.LastError}");
+                    }
+                    else
+                    {
+                        ImGui.TextDisabled("-");
+                    }
+
+                    ImGui.PopID();
+                }
+
+                ImGui.EndTable();
+            }
+        }
+
+        if (_diagnostics?.Logs is { } logBuffer)
+        {
+            ImGui.Spacing();
+            ImGui.Separator();
+            var lines = logBuffer.Snapshot();
+            var filtered = string.IsNullOrWhiteSpace(_logFilter)
+                ? lines
+                : lines.Where(l => l.Contains(_logFilter, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+            ImGui.TextUnformatted($"Recent Logs ({filtered.Length})");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(160);
+            ImGui.InputTextWithHint("##log_filter", "Filter logs...", ref _logFilter, 64);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Copy logs"))
+                ImGui.SetClipboardText(string.Join(Environment.NewLine, filtered));
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Clear logs"))
+                logBuffer.Clear();
+
+            if (ImGui.BeginChild("##diag_logs", Vector2.Zero, ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar))
+            {
+                if (filtered.Length == 0)
+                {
+                    ImGui.TextDisabled(lines.Length == 0 ? "(no log entries yet)" : "(no matching log entries)");
+                }
+                else
+                {
+                    foreach (var line in filtered)
+                        ImGui.TextUnformatted(line);
+                    if (ImGui.GetScrollY() >= ImGui.GetScrollMaxY())
+                        ImGui.SetScrollHereY(1.0f);
+                }
+            }
+            ImGui.EndChild();
+        }
     }
 
     public void SaveAll()

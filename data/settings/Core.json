@@ -3,9 +3,10 @@
   "OverlayFps": 120,
   "KeepGuiOnTop": true,
   "KeepPluginsOnTop": true,
-  "SelectedTab": "",
-  "WindowX": 895,
-  "WindowY": 72,
-  "WindowWidth": 720,
-  "WindowHeight": 520
+  "AutoReloadPlugins": true,
+  "SelectedTab": "Loot highlighter",
+  "WindowX": 375,
+  "WindowY": 161,
+  "WindowWidth": 1026,
+  "WindowHeight": 610
 }

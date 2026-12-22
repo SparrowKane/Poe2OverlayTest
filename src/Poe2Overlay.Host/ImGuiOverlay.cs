@@ -28,10 +28,10 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
     private readonly Func<int> _fpsLimit;
     private readonly Func<bool> _keepGuiOnTop;
     private readonly Func<bool> _keepPluginsOnTop;
-    private readonly Action? _pollHotkey;
     private ImDrawListPtr _drawList;
     private Point _lastPosition;
     private Size _lastSize;
+    private string? _lastRenderFault;
 
     /// <param name="drawUi">Draws ImGui windows (the settings menu) after the plugins have drawn.</param>
     /// <param name="uiOpen">True while an ImGui window is open. Clicking it moves focus to this process, which must not hide the overlay.</param>
@@ -49,7 +49,7 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
         _fpsLimit = fpsLimit ?? (() => 120);
         _keepGuiOnTop = keepGuiOnTop ?? (() => false);
         _keepPluginsOnTop = keepPluginsOnTop ?? (() => false);
-        _pollHotkey = pollHotkey;
+        _ = pollHotkey; // retained on constructor for source compatibility
         FPSLimit = _fpsLimit(); // the library's default is 60
         _gameWindow = gameWindow;
         _render = render;
@@ -74,15 +74,27 @@ public sealed class ImGuiOverlay : Overlay, IOverlayCanvas
 
         // Drawing nothing leaves the window fully transparent, which is how the overlay hides while the game is in the background.
         if (!showPlugins && !showUi)
-        {
-            if (keepGui) _pollHotkey?.Invoke();
             return;
-        }
 
         _drawList = ImGui.GetBackgroundDrawList();
-        if (showPlugins) _render(this);
-        if (showUi) _drawUi?.Invoke();
-        else if (keepGui) _pollHotkey?.Invoke();
+        if (showPlugins)
+        {
+            try { _render(this); _lastRenderFault = null; }
+            catch (Exception ex) { LogRenderFault("render", ex); }
+        }
+        if (showUi)
+        {
+            try { _drawUi?.Invoke(); }
+            catch (Exception ex) { LogRenderFault("ui", ex); }
+        }
+    }
+
+    private void LogRenderFault(string phase, Exception ex)
+    {
+        var fault = $"{phase}: {ex.GetType().Name}: {ex.Message}";
+        if (fault == _lastRenderFault) return;
+        _lastRenderFault = fault;
+        Console.WriteLine($"[overlay] {fault}");
     }
 
     private void FollowGameWindow(IntPtr handle)

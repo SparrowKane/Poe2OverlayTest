@@ -4,8 +4,10 @@ namespace Poe2Overlay.Core.Memory;
 
 internal static class NativeMethods
 {
-    public const uint PROCESS_VM_READ = 0x0010;
-    public const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    public const uint PROCESS_VM_OPERATION = 0x0008;
+	public const uint PROCESS_VM_READ = 0x0010;
+	public const uint PROCESS_VM_WRITE = 0x0020;
+	public const uint PROCESS_QUERY_INFORMATION = 0x0400;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MEMORY_BASIC_INFORMATION

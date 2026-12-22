@@ -8,7 +8,7 @@ The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored
 
 ## Build
     dotnet build Poe2Overlay.slnx -c Release
-Copy the built SamplePlugin.dll into the Host output's `plugins/` folder. The game must run in windowed or borderless mode for the overlay to show.
+Each plugin project automatically copies its built DLL into the Host output's `plugins/` folder via its `CopyToHost` target. The game must run in windowed or borderless mode for the overlay to show. If the game runs elevated, `Poe2Overlay.Host` will detect `Access Denied` on attach and prompt you to restart it as Administrator.
 
 ## GameOffsets (GH2 structs)
 `src/GameOffsets` is the typed offset library from Gordin/GameHelper2 (`[FieldOffset]` structs, patterns, helpers such as `EntityFilter`).
@@ -96,7 +96,9 @@ The Host loads whichever files exist at startup via `RePoEData` (no network call
 - `Mods` and `ObjectMagicProperties` decode all 5 mod arrays (`Implicit`, `Explicit`, `Enchant`, `Hellscape`, `Crucible`) via `Mods.dat`.
 - `Actor.ActiveSkills` and `Actor.Cooldowns` read skill/granted-effect metadata and cooldown buckets (cached with a 4 ms TTL alongside `Buffs.StatusEffects`, `Stats.AllStats`, and `AllMods`).
 - `GameController` exposes safe tick-thread events: `AreaChanged`, `EntityAdded`, `EntityRemoved`, `PlayerLevelUp`, and `PlayerDied`.
-- `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults (`IsDisabled`, `ResetFaults`), and optional collectible `AssemblyLoadContext` loading (`LoadFromCollectible`).
+- `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults (`IsDisabled`, `ResetFaults`, `ResetAllFaults`), runtime diagnostics (`GetDiagnostics` with `LastTickMs`/`MaxTickMs`/`LastRenderMs`/`MaxRenderMs`/`TotalFaults`/`LastError`, plus `ResetTimings`), and collectible in-memory hot-reload (`LoadFromCollectible`, `ReloadCollectible`) with shared-batch sibling assembly resolution for compat plugins.
+- `OverlayMenu` includes a sidebar plugin filter (when 4+ plugins are loaded) and a **Diagnostics** tab with live FPS, offset/game status, **Reload offsets**, **Reload plugins**, **Auto-reload** (debounced `plugins/` DLL watcher), **Reset timings**, per-plugin fault/timing table with **Reset** / **Reset all faults**, and a filterable **Recent Logs** viewer with **Copy logs** and **Clear logs**.
+- `BaseSettingsPlugin<TSettings>` exposes `Storage` (`PluginStorage`) and `Notifier` (`PluginNotifier`) from `OnLoad` onward. Built-in plugins: `XpBar` includes rolling XP/hour, time-to-level, session XP, and a reset button; `BuffList` supports opt-in low-time flask and wildcard-matched buff alerts (`alerts` in `data/BuffList.json`); `LootHighlighter` highlights ground drops by rarity/currency with opt-in drop alerts; `MinionTracker` shows active deployed entities grouped by skill name with optional drop alerts; `MonsterOverlay` highlights rare/unique monsters with optional proximity alerts.
 - Stateful / interactive plugin services (`PluginServices.cs`) are wired into `PluginContext` per plugin by `PluginLoader.CreatePluginContext`:
   - `Storage` (`PluginStorage`) — sandboxed local storage under `data/plugin-storage/<plugin>/` with atomic writes, JSON helpers, and path-traversal guards.
   - `Notifier` (`PluginNotifier`) — rate-limited audio/console alerts (`TryBeep`, `TrySystemAlert`, `Log`).
@@ -104,7 +106,7 @@ The Host loads whichever files exist at startup via `RePoEData` (no network call
 - `UiElementReader` (plus `ExileCore2.PoEMemory.Element` and `GameHelper.RemoteObjects.UiElement`) includes `ReadChildByPath` / `GetChildByPath` and `FindChildByStringId`.
 
 ## Offline Tests
-Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 88 `Marshal.OffsetOf` struct assertions, `RePoEData` loading, `OffsetStore` / `SettingsStore` round-trips, and `PluginLoader` fault isolation:
+Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 88 `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution (138 checks total):
     dotnet run --project tests/Poe2Overlay.Tests -c Release
 
 ## Plugin data folder
@@ -120,11 +122,12 @@ build folder), it falls back to a `data` folder next to the executable.
     stats [max]           player stat key/value pairs
     skills                local player Actor.ActiveSkills and cooldown buckets
     mods [hexaddr]        BaseItemType and decoded mods on hovered entity (or by address)
-    plugins [reset <name>] list loaded plugins, metadata, and fault/disabled state (or re-enable one)
+    plugins [reload|resetall|reset <name>] list loaded plugins, metadata, timings, and fault/disabled state (reload, reset all, or re-enable one)
     reloadoffsets         reload config/offsets.json at runtime without restarting
     serverdata            local player ServerData, inventories, and items (with RePoE, stack, charges)
     inventory [id]        same as serverdata, optionally filtered to one inventory id
     inspect <mode>        live component checks: worlditems | shrines | portals | actor | monoliths | doors
+    uihover [sec]         scan InGameState for UI-hover candidates while hovering an inventory item or loot label
     repoe [area|item|buff <id>]  inspect loaded offline RePoE PoE2 data
     entities [max]        awake entities with metadata path and component count
     heapscan              legacy heap scan for Life component objects

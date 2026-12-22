@@ -598,28 +598,50 @@ public sealed class Actor : EntityComponent
 
             if (details.GrantedEffectsPerLevelDatRow != 0)
             {
-                var gepl = Memory.Read<GrantedEffectsPerLevelDatOffset>(details.GrantedEffectsPerLevelDatRow);
-                skillLevel = gepl.Level is >= 0 and <= 100 ? gepl.Level : 0;
-                costMultiplier = gepl.CostMultiplier is >= 0 and <= 10000 ? gepl.CostMultiplier : 0;
-                storedUses = gepl.StoredUses is >= 0 and <= 1000 ? gepl.StoredUses : 0;
-                cooldownMs = gepl.Cooldown is >= 0 and <= 600000 ? gepl.Cooldown : 0;
-                vaalSouls = gepl.VaalSouls is >= 0 and <= 10000 ? gepl.VaalSouls : 0;
-                vaalStoredUses = gepl.VaalStoredUses is >= 0 and <= 100 ? gepl.VaalStoredUses : 0;
-                attackSpeedMult = gepl.AttackSpeedMultiplier;
+                var rowPtr = details.GrantedEffectsPerLevelDatRow;
+                var firstPtr = Memory.ReadPointer(rowPtr);
+                var directId = firstPtr != 0 ? DatText.ReadValidatedString(Memory, firstPtr, 96) : string.Empty;
+                var id16 = Memory.Read<ushort>(rowPtr + 0x08);
+                var matchesCompactRow = directId.Length >= 2 &&
+                                        (id16 == (ushort)(details.UnknownIdAndEquipmentInfo & 0xFFFF) ||
+                                         (char.IsAsciiLetter(directId[0]) && directId.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')));
 
-                if (gepl.GrantedEffectDatPtr != 0)
+                if (matchesCompactRow)
                 {
-                    var ge = Memory.Read<GrantedEffectsDatOffset>(gepl.GrantedEffectDatPtr);
-                    grantedEffectId = DatText.ReadValidatedString(Memory, ge.Name, 96);
-                    isSupport = ge.IsSupport;
-                    castTimeMs = ge.CastTime is >= 0 and <= 60000 ? ge.CastTime : 0;
-                    skillId = ge.SkillId;
+                    // Live PoE2 layout: ActiveSkillDetails+0x48 points directly to a 0x1C-stride record
+                    // with the skill id UTF-16 string at +0x00 and the 16-bit skill hash/id at +0x08.
+                    grantedEffectId = directId;
+                    activeSkillId = directId;
+                    displayedName = directId;
+                    skillId = id16;
+                    storedUses = details.TotalUses is >= 0 and <= 1000 ? details.TotalUses : 0;
+                    cooldownMs = details.TotalCooldownTimeInMs is >= 0 and <= 600000 ? details.TotalCooldownTimeInMs : 0;
+                }
+                else
+                {
+                    var gepl = Memory.Read<GrantedEffectsPerLevelDatOffset>(rowPtr);
+                    skillLevel = gepl.Level is >= 0 and <= 100 ? gepl.Level : 0;
+                    costMultiplier = gepl.CostMultiplier is >= 0 and <= 10000 ? gepl.CostMultiplier : 0;
+                    storedUses = gepl.StoredUses is >= 0 and <= 1000 ? gepl.StoredUses : 0;
+                    cooldownMs = gepl.Cooldown is >= 0 and <= 600000 ? gepl.Cooldown : 0;
+                    vaalSouls = gepl.VaalSouls is >= 0 and <= 10000 ? gepl.VaalSouls : 0;
+                    vaalStoredUses = gepl.VaalStoredUses is >= 0 and <= 100 ? gepl.VaalStoredUses : 0;
+                    attackSpeedMult = gepl.AttackSpeedMultiplier;
 
-                    var activePtr = ge.ActiveSkillRowPtr != 0 ? ge.ActiveSkillRowPtr : ge.ActiveSkillDatPtr;
-                    if (!TryReadActiveSkillDat(activePtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted)
-                        && ge.ActiveSkillRowPtr != 0 && ge.ActiveSkillDatPtr != 0)
+                    if (gepl.GrantedEffectDatPtr != 0)
                     {
-                        TryReadActiveSkillDat(ge.ActiveSkillDatPtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted);
+                        var ge = Memory.Read<GrantedEffectsDatOffset>(gepl.GrantedEffectDatPtr);
+                        grantedEffectId = DatText.ReadValidatedString(Memory, ge.Name, 96);
+                        isSupport = ge.IsSupport;
+                        castTimeMs = ge.CastTime is >= 0 and <= 60000 ? ge.CastTime : 0;
+                        skillId = ge.SkillId;
+
+                        var activePtr = ge.ActiveSkillRowPtr != 0 ? ge.ActiveSkillRowPtr : ge.ActiveSkillDatPtr;
+                        if (!TryReadActiveSkillDat(activePtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted)
+                            && ge.ActiveSkillRowPtr != 0 && ge.ActiveSkillDatPtr != 0)
+                        {
+                            TryReadActiveSkillDat(ge.ActiveSkillDatPtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted);
+                        }
                     }
                 }
             }

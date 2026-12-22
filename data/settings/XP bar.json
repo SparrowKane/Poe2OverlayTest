@@ -1,5 +1,5 @@
 {
-  "Enable": true,
+  "Enable": false,
   "X": 20,
   "Y": 190,
   "BarWidth": 200,
@@ -8,5 +8,8 @@
   "ShowPercent": true,
   "PercentDecimals": 1,
   "BarColor": 4291340336,
-  "TextColor": 4293975160
+  "TextColor": 4293975160,
+  "ShowXpPerHour": true,
+  "ShowTimeToLevel": true,
+  "ShowSessionGained": true
 }

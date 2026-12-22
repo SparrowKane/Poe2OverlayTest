@@ -5,8 +5,9 @@ using System.Runtime.InteropServices;
 namespace Poe2Overlay.Core.Memory;
 
 /// <summary>
-/// Read-only handle to the game process. Opens with PROCESS_VM_READ only:
-/// this framework has no write or input-injection code by design.
+/// Handle to the game process. Opens with PROCESS_VM_READ, PROCESS_VM_WRITE,
+/// PROCESS_VM_OPERATION, and PROCESS_QUERY_INFORMATION; the framework currently
+/// only implements read/query operations.
 /// </summary>
 public sealed class GameProcess : IDisposable
 {
@@ -24,11 +25,20 @@ public sealed class GameProcess : IDisposable
         MainModule = process.MainModule ?? throw new InvalidOperationException("No main module.");
     }
 
+    /// <summary>True if the most recent <see cref="Attach(IEnumerable{string})"/> call found a matching process but was denied access (e.g. game runs elevated).</summary>
+    public static bool LastAttachAccessDenied { get; private set; }
+
+    /// <summary>Process name that triggered <see cref="LastAttachAccessDenied"/>, if any.</summary>
+    public static string? LastAttachAccessDeniedProcess { get; private set; }
+
     public static GameProcess? Attach(string processName) => Attach(new[] { processName });
 
     /// <summary>Tries each executable name in order and attaches to the first process that can be opened.</summary>
     public static GameProcess? Attach(IEnumerable<string> processNames)
     {
+        LastAttachAccessDenied = false;
+        LastAttachAccessDeniedProcess = null;
+
         foreach (var name in processNames)
         {
             GameProcess? attached = null;
@@ -37,22 +47,47 @@ public sealed class GameProcess : IDisposable
                 if (attached is null) attached = TryAttach(proc);
                 if (!ReferenceEquals(attached?.Process, proc)) proc.Dispose();
             }
-            if (attached is not null) return attached;
+            if (attached is not null)
+            {
+                LastAttachAccessDenied = false;
+                LastAttachAccessDeniedProcess = null;
+                return attached;
+            }
         }
         return null;
     }
 
     private static GameProcess? TryAttach(Process proc)
     {
+        const int ErrorAccessDenied = 5;
         var handle = IntPtr.Zero;
         try
         {
             handle = NativeMethods.OpenProcess(
-                NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_QUERY_INFORMATION, false, proc.Id);
-            return handle == IntPtr.Zero ? null : new GameProcess(proc, handle);
+					NativeMethods.PROCESS_VM_READ | 
+					NativeMethods.PROCESS_VM_WRITE | 
+					NativeMethods.PROCESS_VM_OPERATION | 
+					NativeMethods.PROCESS_QUERY_INFORMATION, 
+					false, 
+					proc.Id);
+            if (handle == IntPtr.Zero)
+            {
+                if (Marshal.GetLastWin32Error() == ErrorAccessDenied)
+                {
+                    LastAttachAccessDenied = true;
+                    LastAttachAccessDeniedProcess = proc.ProcessName;
+                }
+                return null;
+            }
+            return new GameProcess(proc, handle);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
         {
+            if (ex is Win32Exception { NativeErrorCode: ErrorAccessDenied })
+            {
+                LastAttachAccessDenied = true;
+                LastAttachAccessDeniedProcess = proc.ProcessName;
+            }
             // MainModule can throw while the process is starting, exiting, or not accessible. Retry next poll.
             if (handle != IntPtr.Zero) NativeMethods.CloseHandle(handle);
             return null;

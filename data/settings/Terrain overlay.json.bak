@@ -1,5 +1,5 @@
 {
-  "Enable": true,
+  "Enable": false,
   "Radius": 40,
   "Spacing": 2,
   "ShowWalkable": true,

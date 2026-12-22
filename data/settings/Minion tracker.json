@@ -1,0 +1,9 @@
+{
+  "Enable": false,
+  "X": 20,
+  "Y": 260,
+  "HideWhenEmpty": true,
+  "AlertOnDrop": false,
+  "AlertSound": false,
+  "TextColor": 4290702335
+}

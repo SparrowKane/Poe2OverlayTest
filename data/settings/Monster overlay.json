@@ -1,10 +1,13 @@
 {
-  "Enable": true,
+  "Enable": false,
   "ShowNormal": true,
   "ShowMagic": true,
   "ShowRare": true,
   "ShowUnique": true,
   "MaxDistance": 1500,
   "BarWidth": 64,
-  "ShowName": true
+  "ShowName": true,
+  "AlertUnique": false,
+  "AlertRare": false,
+  "AlertSound": true
 }

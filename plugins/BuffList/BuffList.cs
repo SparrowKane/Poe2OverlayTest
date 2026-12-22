@@ -18,6 +18,16 @@ public sealed class BuffListSettings : ISettings
     [Menu("Max lines")] public RangeNode<int> MaxLines { get; set; } = new(15, 1, 50);
     [Menu("Buff list X")] public RangeNode<int> X { get; set; } = new(260, 0, 3840);
     [Menu("Buff list Y")] public RangeNode<int> Y { get; set; } = new(20, 0, 2160);
+    [Menu("Enable alerts", "Notify via log/beep when matching buffs or flasks are about to expire")]
+    public ToggleNode EnableAlerts { get; set; } = new(false);
+    [Menu("Alert on low flasks", "Trigger an alert when an active flask falls below the threshold")]
+    public ToggleNode AlertOnFlaskLow { get; set; } = new(true);
+    [Menu("Low-time threshold (s)", "Seconds remaining before a buff/flask triggers an alert")]
+    public RangeNode<float> AlertLowTimeSeconds { get; set; } = new(2.0f, 0.5f, 10.0f);
+    [Menu("Alert sound", "Play a short beep via PluginNotifier when an alert fires")]
+    public ToggleNode AlertSound { get; set; } = new(true);
+    [Menu("Alert cooldown (ms)", "Minimum delay between alert sounds")]
+    public RangeNode<int> AlertCooldownMs { get; set; } = new(1500, 250, 10000);
 }
 
 /// <summary>
@@ -40,6 +50,9 @@ public sealed class BuffListFile
     };
 
     public Dictionary<string, string> FriendlyNames { get; set; } = new();
+
+    /// <summary>Optional effect names or * wildcards that trigger a low-time alert when Enable Alerts is on.</summary>
+    public List<string> Alerts { get; set; } = new();
 }
 
 /// <summary>
@@ -53,9 +66,11 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     private sealed record Config(
         BuffListFile Values,
         IReadOnlyList<Regex> HidePatterns,
+        IReadOnlyList<Regex> AlertPatterns,
         IReadOnlyDictionary<string, string> Names)
     {
         public Dictionary<string, bool> HiddenByName { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, bool> AlertByName { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed record Snapshot(IReadOnlyList<BuffInfo> Visible, int Hidden, long TakenAt);
@@ -108,6 +123,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     private readonly HashSet<string> _seenDetails = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
     private DateTime _lastWrite = DateTime.MinValue;
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _alerted = new(StringComparer.OrdinalIgnoreCase);
 
     private volatile Config _config = BuildConfig(new BuffListFile());
     private volatile Snapshot? _snapshot;
@@ -220,24 +236,72 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
 
     private static Config BuildConfig(BuffListFile file)
     {
-        var patterns = new List<Regex>();
-        foreach (var pattern in file.Hide ?? new List<string>())
+        static List<Regex> CompilePatterns(IEnumerable<string>? items)
         {
-            if (string.IsNullOrWhiteSpace(pattern)) continue;
-            try
+            var patterns = new List<Regex>();
+            foreach (var pattern in items ?? Enumerable.Empty<string>())
             {
-                var regex = "^" + Regex.Escape(pattern.Trim()).Replace("\\*", ".*") + "$";
-                patterns.Add(new Regex(regex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+                if (string.IsNullOrWhiteSpace(pattern)) continue;
+                try
+                {
+                    var regex = "^" + Regex.Escape(pattern.Trim()).Replace("\\*", ".*") + "$";
+                    patterns.Add(new Regex(regex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+                }
+                catch (ArgumentException) { /* skip a pattern that cannot be used */ }
             }
-            catch (ArgumentException) { /* skip a pattern that cannot be used */ }
+            return patterns;
         }
+
+        var hidePatterns = CompilePatterns(file.Hide);
+        var alertPatterns = CompilePatterns(file.Alerts);
 
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (file.FriendlyNames is not null)
             foreach (var (key, value) in file.FriendlyNames)
                 if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)) names[key.Trim()] = value;
 
-        return new Config(file, patterns, names);
+        return new Config(file, hidePatterns, alertPatterns, names);
+    }
+
+    private void CheckAlerts(Config config, IReadOnlyList<BuffInfo> buffs)
+    {
+        if (!Settings.EnableAlerts.Value)
+        {
+            _alerted.Clear();
+            return;
+        }
+
+        var threshold = Settings.AlertLowTimeSeconds.Value;
+        var activeLow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var buff in buffs)
+        {
+            if (IsPermanent(buff.TimeLeft) || buff.TotalTime <= 0f) continue;
+
+            var matches = Settings.AlertOnFlaskLow.Value && buff.IsFlask;
+            if (!matches && config.AlertPatterns.Count > 0)
+            {
+                if (!config.AlertByName.TryGetValue(buff.Name, out matches))
+                {
+                    matches = config.AlertPatterns.Any(r => r.IsMatch(buff.Name));
+                    config.AlertByName[buff.Name] = matches;
+                }
+            }
+            if (!matches) continue;
+
+            if (buff.TimeLeft <= threshold)
+            {
+                activeLow.Add(buff.Name);
+                if (_alerted.Add(buff.Name))
+                {
+                    var label = config.Names.TryGetValue(buff.Name, out var friendly) ? friendly : buff.Name;
+                    Notifier?.Log(PluginName, $"{label} low ({buff.TimeLeft:0.0}s left)");
+                    if (Settings.AlertSound.Value)
+                        Notifier?.TryBeep(880, 100, Settings.AlertCooldownMs.Value);
+                }
+            }
+        }
+
+        _alerted.IntersectWith(activeLow);
     }
 
     /// <summary>Call from Tick() only: it fills the per-config cache.</summary>
@@ -393,6 +457,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
             RecordTypes(buffs); // TEMPORARY: effect type logging
             var config = _config;
             var visible = buffs.Where(b => !IsHidden(config, b)).ToList();
+            CheckAlerts(config, buffs);
             _snapshot = new Snapshot(visible, buffs.Count - visible.Count, GameController.BuffsReadAt);
         }
         catch

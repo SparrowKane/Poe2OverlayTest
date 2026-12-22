@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "NGBp/IfMLgA=",
+  "success": true,
+  "projectFilePath": "I:\\Claude Project\\UploadForGithub With Build\\Poe2Overlay\\plugins\\MinionTracker\\MinionTracker.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Wesley\\.nuget\\packages\\imgui.net\\1.91.6.1\\imgui.net.1.91.6.1.nupkg.sha512"
+  ],
+  "logs": []
+}

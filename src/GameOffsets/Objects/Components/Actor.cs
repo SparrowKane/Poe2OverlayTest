@@ -105,8 +105,8 @@ namespace GameOffsets.Objects.Components
     public struct DeployedEntityStructure
     {
         public int EntityId;
-        public int ActiveSkillsDatId;
-        public int DeployedObjectType;
+        public int DeployedObjectType; // Verified live: flags/subtype (e.g. 0x81000040 / 0x86010040)
+        public int ActiveSkillsDatId;  // Verified live: matches skill id (e.g. 10966 = SummonSkeleton)
         public int PAD_0x014;
         public int Counter;
 
