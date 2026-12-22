@@ -42,7 +42,7 @@ public sealed class GameController
     private volatile Camera? _camera;
     private readonly EntityListReader _entityReader;
     private readonly UiElementReader _uiReader;
-    private readonly IngameStateReader _ingameReader;
+    private volatile IngameStateReader _ingameReader;
     private volatile IngameStateSnapshot? _ingame;
     private volatile bool _wantIngame;
     private long _nextUiRead;
@@ -237,6 +237,16 @@ public sealed class GameController
         _terrain = TerrainReader.Read(Memory, Reader, summary.AreaInstance, out var status);
         _terrainArea = key;
         _terrainStatus = status;
+    }
+
+    /// <summary>Applies reloaded offsets to the readers that keep their own copy of them.</summary>
+    public void ReloadOffsets()
+    {
+        Reader.ReloadOffsets();
+        _ingameReader = new IngameStateReader(Reader, Memory, _uiReader, Offsets);
+        _ingame = null;
+        _camera = null;
+        _map = null;
     }
 
     /// <summary>Called by the Host once per tick, after the player tracker, before the plugins' Tick().</summary>

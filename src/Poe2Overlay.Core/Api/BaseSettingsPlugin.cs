@@ -47,7 +47,7 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
 
     public GameController GameController { get; private set; } = null!;
     public Graphics Graphics => _graphics;
-    public TSettings Settings { get; private set; } = new();
+    public TSettings Settings { get; protected set; } = new();
 
     /// <summary>Where this plugin's settings are saved (available from Initialise on).</summary>
     protected string SettingsPath => _settingsPath;
@@ -57,6 +57,9 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
 
     /// <summary>Rate-limited audio and log notifier (available from OnLoad on).</summary>
     protected PluginNotifier? Notifier { get; private set; }
+
+    /// <summary>Folder the plugin's DLL was loaded from (available from OnLoad on).</summary>
+    public string PluginDirectory { get; private set; } = "";
 
     public virtual string PluginName => GetType().Name;
     public string Name => PluginName;
@@ -85,7 +88,7 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
     public virtual void EntityRemoved(Entity entity) { }
     public virtual void DrawSettings() => SettingsUi.Draw(Settings);
 
-    public void SaveSettings()
+    public virtual void SaveSettings()
     {
         Action<string>? log = GameController is null ? null : GameController.Log;
         SettingsStore.Save(Settings, _settingsPath, log);
@@ -98,6 +101,7 @@ public abstract class BaseSettingsPlugin<TSettings> : IPlugin, ISettingsPlugin w
         var safeName = string.Concat(PluginName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         _settingsPath = Path.Combine(context.DataDirectory, "settings", safeName + ".json");
         Settings = SettingsStore.Load<TSettings>(_settingsPath, context.Log);
+        PluginDirectory = context.PluginDirectory ?? "";
         Storage = context.Storage;
         Notifier = context.Notifier;
         // Only plugins that override a callback cause the entity list to be read.

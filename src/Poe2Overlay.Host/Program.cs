@@ -551,7 +551,18 @@ void PluginsCommand(string[] p)
 void ReloadOffsetsCommand()
 {
     var path = Path.Combine(baseDir, "config", "offsets.json");
-    offsets!.Reload(path);
+    try
+    {
+        // Build a throwaway reader first, so a file with a missing or bad entry leaves the current offsets in place.
+        _ = new GameReader(memory, OffsetStore.Load(path), signatures, LogLine);
+        offsets!.Reload(path);
+        controller.ReloadOffsets();
+    }
+    catch (Exception ex)
+    {
+        LogLine($"Offsets not reloaded, keeping the current ones: {ex.Message}");
+        return;
+    }
     LogLine($"Reloaded {path} (gameVersion={offsets.GameVersion}, expectedModuleSize={(offsets.ExpectedModuleSize is { } ms ? $"0x{ms:X}" : "unset")}).");
 }
 

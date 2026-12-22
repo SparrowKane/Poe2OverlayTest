@@ -71,17 +71,17 @@ public sealed class GameReader
     private readonly SignatureScanner _scanner;
     private readonly Action<string> _log;
 
-    private readonly int _curStates, _statesArray, _stateStride, _stateCount, _inGameIndex;
-    private readonly int _areaInstanceAt, _areaLevel, _areaHash, _localPlayer, _awake, _sleeping;
-    private readonly int _mapSize, _nodeLeft, _nodeParent, _nodeRight, _nodeIsNil, _nodeKey, _nodeValue;
-    private readonly int _entDetails, _entComponents, _entId, _entValid;
-    private readonly int _detName, _detLookup;
-    private readonly int _lookNames, _recSize, _recName, _recIndex;
-    private readonly int _hdrEntity;
-    private readonly int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
-    private readonly int _playerName, _playerLevel;
-    private readonly int? _playerExperience; // optional: older offsets.json files do not have it
-    private readonly int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _effSource, _effStage, _effFlaskSlot, _defName, _defType;
+    private int _curStates, _statesArray, _stateStride, _stateCount, _inGameIndex;
+    private int _areaInstanceAt, _areaLevel, _areaHash, _localPlayer, _awake, _sleeping;
+    private int _mapSize, _nodeLeft, _nodeParent, _nodeRight, _nodeIsNil, _nodeKey, _nodeValue;
+    private int _entDetails, _entComponents, _entId, _entValid;
+    private int _detName, _detLookup;
+    private int _lookNames, _recSize, _recName, _recIndex;
+    private int _hdrEntity;
+    private int _lifeHealth, _lifeMana, _lifeEs, _vitalTotal, _vitalCurrent;
+    private int _playerName, _playerLevel;
+    private int? _playerExperience; // optional: older offsets.json files do not have it
+    private int _buffsList, _effDef, _effTotal, _effLeft, _effCharges, _effSource, _effStage, _effFlaskSlot, _defName, _defType;
     private const byte FlaskBuffType = 4;
     private const int MaxComponents = 1024; // more than this in an entity's component list means a stale offset
     private const int MaxEffects = 256;     // same for the Buffs component's effect list
@@ -98,6 +98,33 @@ public sealed class GameReader
     public GameReader(MemoryReader mem, OffsetStore off, SignatureScanner scanner, Action<string> log)
     {
         _mem = mem; _off = off; _scanner = scanner; _log = log;
+        LoadOffsets();
+    }
+
+    /// <summary>
+    /// Re-applies the offsets store after <see cref="OffsetStore.Reload"/>: copies the offsets again, re-runs the
+    /// signature scans on next use and drops everything cached from the old layout.
+    /// </summary>
+    public void ReloadOffsets()
+    {
+        lock (_lock)
+        {
+            LoadOffsets();
+            _gameStatesStatic = 0;
+            _areaChangeStatic = 0;
+            _statics.Clear();
+            _failedSignatures.Clear();
+            _componentIndexCache.Clear();
+            _buffDefCache.Clear();
+            _buffIssues.Clear();
+            _nextResolve = DateTime.MinValue;
+            _lastAreaChange = -1;
+        }
+    }
+
+    private void LoadOffsets()
+    {
+        var off = _off;
 
         _curStates = off.Offset("GameState", "CurrentStateVector");
         _statesArray = off.Offset("GameState", "StatesArray");

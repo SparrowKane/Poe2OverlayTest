@@ -17,6 +17,9 @@ public sealed class PluginContext
     public required string DataDirectory { get; init; }
     public required Action<string> Log { get; init; }
 
+    /// <summary>Folder the plugin's DLL was loaded from. Assembly.Location is empty for hot-reloadable plugins.</summary>
+    public string? PluginDirectory { get; init; }
+
     /// <summary>ExileCore-style facade. Not required, so contexts built by older Hosts still compile; BaseSettingsPlugin needs it.</summary>
     public GameController? Controller { get; init; }
 

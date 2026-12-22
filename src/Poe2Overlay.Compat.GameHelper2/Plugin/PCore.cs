@@ -23,7 +23,7 @@ public abstract class PCore<TSettings> : Poe2Overlay.Core.Api.BaseSettingsPlugin
     public GameHelperCore Core => _core ??= new GameHelperCore(GameController);
 
     /// <summary>Directory containing the plugin DLL.</summary>
-    public string DllDirectory => Path.GetDirectoryName(GetType().Assembly.Location) ?? "";
+    public string DllDirectory => PluginDirectory;
 
     public override bool Initialise()
     {

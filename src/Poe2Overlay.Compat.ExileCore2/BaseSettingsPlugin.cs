@@ -23,7 +23,7 @@ public abstract class BaseSettingsPlugin<TSettings> : Poe2Overlay.Core.Api.BaseS
     public new Graphics Graphics => _compatGraphics ??= new Graphics(base.Graphics);
 
     /// <summary>Folder the plugin was loaded from.</summary>
-    public string DirectoryFullName => Path.GetDirectoryName(GetType().Assembly.Location) ?? "";
+    public string DirectoryFullName => PluginDirectory;
     public string DirectoryName => Path.GetFileName(DirectoryFullName);
 
     /// <summary>Per-plugin data folder (under the project's data folder). Not created automatically.</summary>

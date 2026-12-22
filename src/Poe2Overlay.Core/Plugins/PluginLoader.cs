@@ -40,6 +40,9 @@ public sealed class PluginLoader
 
     private readonly object _lifecycleGate = new();
     private volatile List<IPlugin> _plugins = new();
+    // Tick and Render hold this for reading; loading and shutdown hold it for writing, so a plugin is never
+    // shut down while one of its own callbacks is still running.
+    private readonly ReaderWriterLockSlim _runGate = new();
     private readonly List<AssemblyLoadContext> _loadContexts = new();
     private readonly ConcurrentDictionary<IPlugin, int> _consecutiveFaults = new();
     private readonly ConcurrentDictionary<IPlugin, bool> _disabled = new();
@@ -100,8 +103,9 @@ public sealed class PluginLoader
     public static IPluginMetadata? GetMetadata(IPlugin plugin) => plugin as IPluginMetadata;
 
     /// <summary>Builds a per-plugin context with scoped storage, notifier, and opt-in HTTP helper.</summary>
-    public static PluginContext CreatePluginContext(PluginContext baseContext, string pluginName, PluginCapabilities capabilities) => new()
+    public static PluginContext CreatePluginContext(PluginContext baseContext, string pluginName, PluginCapabilities capabilities, string? pluginDirectory = null) => new()
     {
+        PluginDirectory = pluginDirectory,
         Memory = baseContext.Memory,
         Offsets = baseContext.Offsets,
         Player = baseContext.Player,
@@ -134,9 +138,14 @@ public sealed class PluginLoader
             try { beforeUnload?.Invoke(); }
             catch (Exception ex) { context.Log($"[plugin] pre-reload hook failed: {ex.Message}"); }
 
-            ShutdownAllUnlocked();
-            lock (_reportedFaults) _reportedFaults.Clear();
-            LoadInternalUnlocked(directory, context, collectible: true);
+            _runGate.EnterWriteLock();
+            try
+            {
+                ShutdownAllUnlocked();
+                lock (_reportedFaults) _reportedFaults.Clear();
+                LoadInternalUnlocked(directory, context, collectible: true);
+            }
+            finally { _runGate.ExitWriteLock(); }
         }
     }
 
@@ -144,7 +153,9 @@ public sealed class PluginLoader
     {
         lock (_lifecycleGate)
         {
-            LoadInternalUnlocked(directory, context, collectible);
+            _runGate.EnterWriteLock();
+            try { LoadInternalUnlocked(directory, context, collectible); }
+            finally { _runGate.ExitWriteLock(); }
         }
     }
 
@@ -216,7 +227,8 @@ public sealed class PluginLoader
                 {
                     var plugin = (IPlugin)Activator.CreateInstance(type)!;
                     var caps = (plugin as IPluginMetadata)?.Capabilities ?? PluginCapabilities.None;
-                    var pluginContext = CreatePluginContext(context, plugin.Name, caps);
+                    var pluginContext = CreatePluginContext(context, plugin.Name, caps,
+                        Path.GetDirectoryName(Path.GetFullPath(dll)));
                     plugin.Initialize(pluginContext);
                     nextPlugins.Add(plugin);
                     var meta = plugin is IPluginMetadata m ? $" v{m.Version} [{m.ApiKind}] caps={m.Capabilities}" : "";
@@ -240,48 +252,58 @@ public sealed class PluginLoader
     // After MaxConsecutiveFaults throws in a row, the plugin is disabled until ResetFaults is called.
     public void Tick()
     {
-        foreach (var p in _plugins)
+        _runGate.EnterReadLock();
+        try
         {
-            if (_disabled.ContainsKey(p)) continue;
-            var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
-            var start = Stopwatch.GetTimestamp();
-            try
+            foreach (var p in _plugins)
             {
-                p.Tick();
-                _consecutiveFaults.TryRemove(p, out _);
-            }
-            catch (Exception ex) { ReportFault(p, "Tick", ex); }
-            finally
-            {
-                var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                Interlocked.Increment(ref stats.TickCount);
-                Volatile.Write(ref stats.LastTickMs, elapsed);
-                UpdateMax(ref stats.MaxTickMs, elapsed);
+                if (_disabled.ContainsKey(p)) continue;
+                var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
+                var start = Stopwatch.GetTimestamp();
+                try
+                {
+                    p.Tick();
+                    _consecutiveFaults.TryRemove(p, out _);
+                }
+                catch (Exception ex) { ReportFault(p, "Tick", ex); }
+                finally
+                {
+                    var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    Interlocked.Increment(ref stats.TickCount);
+                    Volatile.Write(ref stats.LastTickMs, elapsed);
+                    UpdateMax(ref stats.MaxTickMs, elapsed);
+                }
             }
         }
+        finally { _runGate.ExitReadLock(); }
     }
 
     public void Render(IOverlayCanvas canvas)
     {
-        foreach (var p in _plugins)
+        _runGate.EnterReadLock();
+        try
         {
-            if (_disabled.ContainsKey(p)) continue;
-            var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
-            var start = Stopwatch.GetTimestamp();
-            try
+            foreach (var p in _plugins)
             {
-                p.Render(canvas);
-                _consecutiveFaults.TryRemove(p, out _);
-            }
-            catch (Exception ex) { ReportFault(p, "Render", ex); }
-            finally
-            {
-                var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                Interlocked.Increment(ref stats.RenderCount);
-                Volatile.Write(ref stats.LastRenderMs, elapsed);
-                UpdateMax(ref stats.MaxRenderMs, elapsed);
+                if (_disabled.ContainsKey(p)) continue;
+                var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
+                var start = Stopwatch.GetTimestamp();
+                try
+                {
+                    p.Render(canvas);
+                    _consecutiveFaults.TryRemove(p, out _);
+                }
+                catch (Exception ex) { ReportFault(p, "Render", ex); }
+                finally
+                {
+                    var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    Interlocked.Increment(ref stats.RenderCount);
+                    Volatile.Write(ref stats.LastRenderMs, elapsed);
+                    UpdateMax(ref stats.MaxRenderMs, elapsed);
+                }
             }
         }
+        finally { _runGate.ExitReadLock(); }
     }
 
     private static void UpdateMax(ref double target, double value)
@@ -299,7 +321,9 @@ public sealed class PluginLoader
     {
         lock (_lifecycleGate)
         {
-            ShutdownAllUnlocked();
+            _runGate.EnterWriteLock();
+            try { ShutdownAllUnlocked(); }
+            finally { _runGate.ExitWriteLock(); }
         }
     }
 
