@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using GameOffsets.Objects.FilesStructures;
 using Poe2Overlay.Core.Api;
 using Poe2Overlay.Core.Game;
+using Poe2Overlay.Core.Memory;
 using Poe2Overlay.Core.Offsets;
 using Poe2Overlay.Core.Plugins;
 
@@ -416,6 +417,50 @@ if (Directory.Exists(hostPluginsDir) &&
 else
 {
     Console.WriteLine("  [SKIP] Host Release plugins directory not found for compat resolution check.");
+}
+
+Console.WriteLine("\n=== 7. Write page checks ===");
+{
+    // Pages: 0x1000 read/write, 0x2000 read-only, 0x3000 guard, 0x4000 free.
+    MemoryRegion? Fake(long at) => (at & ~0xFFFL) switch
+    {
+        0x1000 => new(0x1000, 0x1000, 0x1000, 0x04),
+        0x2000 => new(0x2000, 0x1000, 0x1000, 0x02),
+        0x3000 => new(0x3000, 0x1000, 0x1000, 0x104),
+        0x4000 => new(0x4000, 0x1000, 0x10000, 0x01),
+        _ => null,
+    };
+    Check("WriteCheck accepts a writable range", WriteCheck.Range(0x1000, 8, Fake) == WriteResult.Ok);
+    Check("WriteCheck rejects a range crossing into read-only", WriteCheck.Range(0x1FFC, 8, Fake) == WriteResult.NotWritable);
+    Check("WriteCheck rejects a guard page", WriteCheck.Range(0x3000, 4, Fake) == WriteResult.NotWritable);
+    Check("WriteCheck rejects free memory", WriteCheck.Range(0x4000, 4, Fake) == WriteResult.NotCommitted);
+    Check("WriteCheck rejects null", WriteCheck.Range(0, 4, Fake) == WriteResult.BadAddress);
+}
+
+Console.WriteLine("\n=== 8. Memory write round-trip (Windows, on this process) ===");
+using (var self = OperatingSystem.IsWindows() ? GameProcess.Attach(System.Diagnostics.Process.GetCurrentProcess().ProcessName) : null)
+{
+    if (self is null || self.Process.Id != Environment.ProcessId)
+    {
+        Console.WriteLine("  [SKIP] Could not attach to the test process itself.");
+    }
+    else
+    {
+        var memory = new MemoryReader(self);
+        var block = Marshal.AllocHGlobal(16);
+        try
+        {
+            Check("Write<int> succeeds", memory.Write(() => block, 1234567) == WriteResult.Ok);
+            Check("Write<int> reads back", Marshal.ReadInt32(block) == 1234567);
+            Check("Write refuses an unexpected value", memory.Write(() => block, 1, v => v == 0) == WriteResult.UnexpectedValue);
+            var calls = 0;
+            Check("Write refuses a moving address", memory.Write(() => block + 4 * calls++, 1) == WriteResult.AddressChanged);
+            Check("WriteBytes succeeds", memory.WriteBytes(() => block, new byte[] { 1, 2, 3, 4 }) == WriteResult.Ok);
+            Check("WriteBytes reads back", memory.Read<int>(block) == 0x04030201);
+            Check("Write to null is refused", memory.Write(() => (nint)0, 1) == WriteResult.BadAddress);
+        }
+        finally { Marshal.FreeHGlobal(block); }
+    }
 }
 
 Console.WriteLine($"\nRESULTS: {passed} passed, {failed} failed.");

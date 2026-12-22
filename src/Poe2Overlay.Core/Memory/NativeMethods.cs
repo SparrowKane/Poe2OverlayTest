@@ -44,5 +44,8 @@ internal static class NativeMethods
     public static extern bool ReadProcessMemory(IntPtr process, IntPtr address, ref byte buffer, nint size, out nint read);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool WriteProcessMemory(IntPtr process, IntPtr address, in byte buffer, nint size, out nint written);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     public static extern nuint VirtualQueryEx(IntPtr process, IntPtr address, out MEMORY_BASIC_INFORMATION info, nuint length);
 }

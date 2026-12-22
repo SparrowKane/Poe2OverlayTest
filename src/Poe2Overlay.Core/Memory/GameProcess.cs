@@ -6,8 +6,8 @@ namespace Poe2Overlay.Core.Memory;
 
 /// <summary>
 /// Handle to the game process. Opens with PROCESS_VM_READ, PROCESS_VM_WRITE,
-/// PROCESS_VM_OPERATION, and PROCESS_QUERY_INFORMATION; the framework currently
-/// only implements read/query operations.
+/// PROCESS_VM_OPERATION, and PROCESS_QUERY_INFORMATION, so memory can be read,
+/// queried and written.
 /// </summary>
 public sealed class GameProcess : IDisposable
 {
@@ -129,6 +129,29 @@ public sealed class GameProcess : IDisposable
         if (address == 0 || destination.IsEmpty) return false;
         return NativeMethods.ReadProcessMemory(_handle, address, ref destination[0], destination.Length, out var read)
                && read == destination.Length;
+    }
+
+    /// <summary>Whether the whole range is committed, writable memory right now. Changes nothing.</summary>
+    public WriteResult CheckWrite(nint address, int length) =>
+        IsAlive ? WriteCheck.Range(address, length, QueryRegion) : WriteResult.NotRunning;
+
+    private MemoryRegion? QueryRegion(long address)
+    {
+        var infoSize = (nuint)Marshal.SizeOf<NativeMethods.MEMORY_BASIC_INFORMATION>();
+        return NativeMethods.VirtualQueryEx(_handle, (IntPtr)address, out var mbi, infoSize) == 0
+            ? null
+            : new MemoryRegion(mbi.BaseAddress, (long)mbi.RegionSize, mbi.State, mbi.Protect);
+    }
+
+    // Internal so that every write from outside Core goes through MemoryReader's fresh address lookup and checks.
+    internal WriteResult TryWrite(nint address, ReadOnlySpan<byte> source)
+    {
+        var check = CheckWrite(address, source.Length);
+        if (check != WriteResult.Ok) return check;
+        return NativeMethods.WriteProcessMemory(_handle, address, in source[0], source.Length, out var written)
+               && written == source.Length
+            ? WriteResult.Ok
+            : WriteResult.Failed;
     }
 
     public byte[]? ReadBytes(nint address, int length)

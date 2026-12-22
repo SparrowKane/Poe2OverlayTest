@@ -7,7 +7,7 @@
   "ShowNormal": false,
   "ShowDistance": true,
   "MaxDistance": 2000,
-  "AlertUnique": true,
+  "AlertUnique": false,
   "AlertCurrency": false,
   "AlertSound": false
 }

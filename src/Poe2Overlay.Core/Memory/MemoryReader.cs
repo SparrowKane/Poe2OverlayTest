@@ -5,7 +5,10 @@ using System.Text;
 
 namespace Poe2Overlay.Core.Memory;
 
-/// <summary>Typed helpers on top of <see cref="GameProcess"/>. All reads fail soft (default / null).</summary>
+/// <summary>
+/// Typed read and write helpers on top of <see cref="GameProcess"/> (the name predates writing, and is kept so
+/// existing plugins still build). Reads fail soft (default / null) and writes return a <see cref="WriteResult"/>.
+/// </summary>
 public sealed class MemoryReader
 {
     private readonly GameProcess _game;
@@ -15,6 +18,36 @@ public sealed class MemoryReader
     {
         Span<byte> buf = stackalloc byte[Unsafe.SizeOf<T>()];
         return _game.TryRead(address, buf) ? Unsafe.ReadUnaligned<T>(ref buf[0]) : default;
+    }
+
+    /// <summary>
+    /// Writes one value. <paramref name="resolve"/> must follow the game's pointers to the address each time it is
+    /// called (not return a stored one); it is called twice, just before the write, and both answers must match.
+    /// Pass <paramref name="expect"/> to also require a plausible current value. These checks lower the risk of a
+    /// crash but cannot remove it: the game keeps running and can change the memory just after they pass, and a
+    /// writable address can still be the wrong one.
+    /// </summary>
+    public WriteResult Write<T>(Func<nint> resolve, T value, Func<T, bool>? expect = null) where T : unmanaged
+    {
+        var address = resolve();
+        if (address == 0) return WriteResult.BadAddress;
+        if (expect is not null)
+        {
+            Span<byte> current = stackalloc byte[Unsafe.SizeOf<T>()];
+            if (!_game.TryRead(address, current)) return WriteResult.ReadFailed;
+            if (!expect(Unsafe.ReadUnaligned<T>(ref current[0]))) return WriteResult.UnexpectedValue;
+        }
+        if (resolve() != address) return WriteResult.AddressChanged;
+        return _game.TryWrite(address, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
+    }
+
+    /// <summary>Writes a raw block, with the same fresh address lookup and page checks as <see cref="Write{T}"/>.</summary>
+    public WriteResult WriteBytes(Func<nint> resolve, ReadOnlySpan<byte> bytes)
+    {
+        var address = resolve();
+        if (address == 0) return WriteResult.BadAddress;
+        if (resolve() != address) return WriteResult.AddressChanged;
+        return _game.TryWrite(address, bytes);
     }
 
     /// <summary>Game window size in pixels (see <see cref="GameProcess.GetWindowSize"/>), or null while there is no window.</summary>

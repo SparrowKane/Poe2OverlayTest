@@ -2,7 +2,7 @@
 
 From-scratch overlay framework for Path of Exile 2.
 
-Design rules: The overlay is click-through.
+Design rules: The overlay is click-through. The framework has read and write access to the game's memory.
 
 The overlay is an ImGui/DirectX 11 window (ClickableTransparentOverlay, vendored in `ThirdParty/`, Apache-2.0). Run the Host with `--gdi` to use the older GDI window instead. Everything (Host, Core, GameOffsets and plugins) targets .NET 10 (`net10.0-windows`).
 
@@ -104,6 +104,21 @@ The Host loads whichever files exist at startup via `RePoEData` (no network call
   - `Notifier` (`PluginNotifier`) — rate-limited audio/console alerts (`TryBeep`, `TrySystemAlert`, `Log`).
   - `Http` (`PluginHttpClient`) — opt-in outbound HTTP helper populated when a plugin declares `PluginCapabilities.Network` (for webhooks, price-check APIs, or dashboards).
 - `UiElementReader` (plus `ExileCore2.PoEMemory.Element` and `GameHelper.RemoteObjects.UiElement`) includes `ReadChildByPath` / `GetChildByPath` and `FindChildByStringId`.
+
+## Writing memory
+`Memory.Write<T>(resolve, value, expect)` and `Memory.WriteBytes(resolve, bytes)` are available through `PluginContext.Memory`
+and `GameController.Memory` (also in the ExileCore2 layer). The framework itself never writes.
+
+`resolve` follows the pointers to the address and is run twice right before writing, so do the lookup inside it:
+
+    var result = Memory.Write<float>(
+        () => { var owner = Memory.ReadPointer(rootAddress); return owner == 0 ? 0 : owner + fieldOffset; },
+        newValue,
+        expect: current => current is > 0f and < 100f);
+
+The write is refused unless both lookups agree, the whole range is committed and writable, and `expect` (optional)
+accepts the current value. The `WriteResult` says which check failed. No check can guarantee the game will not crash.
+Changes are to the client's copy only, so values the server owns are not changed on the server.
 
 ## Offline Tests
 Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 88 `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution (138 checks total):
