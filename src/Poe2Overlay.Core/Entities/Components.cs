@@ -165,7 +165,11 @@ public sealed record ActiveSkillInfo(
     int VaalStoredUses,
     int CastTimeMs,
     int AttackSpeedMultiplier,
-    int SkillId);
+    int SkillId)
+{
+    /// <summary>Name from the skill's live record, e.g. <c>DoubleSlam</c> for Rolling Slam.</summary>
+    public string InternalName { get; init; } = string.Empty;
+}
 
 /// <summary>One skill cooldown bucket read from <see cref="Actor"/>.</summary>
 public sealed record SkillCooldownInfo(
@@ -587,64 +591,34 @@ public sealed class Actor : EntityComponent
             if (entry.ActiveSkillPtr == 0) continue;
             var details = Memory.Read<ActiveSkillDetails>(entry.ActiveSkillPtr);
 
-            string grantedEffectId = string.Empty;
-            string activeSkillId = string.Empty;
-            string displayedName = string.Empty;
-            string description = string.Empty;
-            string iconDdsFile = string.Empty;
-            bool isSupport = false, isGem = false, isManuallyCasted = false;
-            int skillLevel = 0, costMultiplier = 0, storedUses = 0, cooldownMs = 0;
-            int vaalSouls = 0, vaalStoredUses = 0, castTimeMs = 0, attackSpeedMult = 0, skillId = 0;
-
-            if (details.GrantedEffectsPerLevelDatRow != 0)
+            // The record at +0x48 gives the internal name and id; the row at +0x58 gives level and .dat data.
+            var internalName = string.Empty;
+            var skillId = 0;
+            var record = details.GrantedEffectsPerLevelDatRow;
+            if (record != 0)
             {
-                var rowPtr = details.GrantedEffectsPerLevelDatRow;
-                var firstPtr = Memory.ReadPointer(rowPtr);
-                var directId = firstPtr != 0 ? DatText.ReadValidatedString(Memory, firstPtr, 96) : string.Empty;
-                var id16 = Memory.Read<ushort>(rowPtr + 0x08);
-                var matchesCompactRow = directId.Length >= 2 &&
-                                        (id16 == (ushort)(details.UnknownIdAndEquipmentInfo & 0xFFFF) ||
-                                         (char.IsAsciiLetter(directId[0]) && directId.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')));
-
-                if (matchesCompactRow)
-                {
-                    // Live PoE2 layout: ActiveSkillDetails+0x48 points directly to a 0x1C-stride record
-                    // with the skill id UTF-16 string at +0x00 and the 16-bit skill hash/id at +0x08.
-                    grantedEffectId = directId;
-                    activeSkillId = directId;
-                    displayedName = directId;
-                    skillId = id16;
-                    storedUses = details.TotalUses is >= 0 and <= 1000 ? details.TotalUses : 0;
-                    cooldownMs = details.TotalCooldownTimeInMs is >= 0 and <= 600000 ? details.TotalCooldownTimeInMs : 0;
-                }
-                else
-                {
-                    var gepl = Memory.Read<GrantedEffectsPerLevelDatOffset>(rowPtr);
-                    skillLevel = gepl.Level is >= 0 and <= 100 ? gepl.Level : 0;
-                    costMultiplier = gepl.CostMultiplier is >= 0 and <= 10000 ? gepl.CostMultiplier : 0;
-                    storedUses = gepl.StoredUses is >= 0 and <= 1000 ? gepl.StoredUses : 0;
-                    cooldownMs = gepl.Cooldown is >= 0 and <= 600000 ? gepl.Cooldown : 0;
-                    vaalSouls = gepl.VaalSouls is >= 0 and <= 10000 ? gepl.VaalSouls : 0;
-                    vaalStoredUses = gepl.VaalStoredUses is >= 0 and <= 100 ? gepl.VaalStoredUses : 0;
-                    attackSpeedMult = gepl.AttackSpeedMultiplier;
-
-                    if (gepl.GrantedEffectDatPtr != 0)
-                    {
-                        var ge = Memory.Read<GrantedEffectsDatOffset>(gepl.GrantedEffectDatPtr);
-                        grantedEffectId = DatText.ReadValidatedString(Memory, ge.Name, 96);
-                        isSupport = ge.IsSupport;
-                        castTimeMs = ge.CastTime is >= 0 and <= 60000 ? ge.CastTime : 0;
-                        skillId = ge.SkillId;
-
-                        var activePtr = ge.ActiveSkillRowPtr != 0 ? ge.ActiveSkillRowPtr : ge.ActiveSkillDatPtr;
-                        if (!TryReadActiveSkillDat(activePtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted)
-                            && ge.ActiveSkillRowPtr != 0 && ge.ActiveSkillDatPtr != 0)
-                        {
-                            TryReadActiveSkillDat(ge.ActiveSkillDatPtr, out activeSkillId, out displayedName, out description, out iconDdsFile, out isGem, out isManuallyCasted);
-                        }
-                    }
-                }
+                internalName = DatText.ReadValidatedString(Memory, Memory.ReadPointer(record), 96);
+                if (internalName.Length > 0) skillId = Memory.Read<ushort>(record + 0x08);
             }
+
+            var dat = ReadLevelRow(details.PerLevelRowPtr);
+            var grantedEffectId = dat?.GrantedEffectId ?? internalName;
+            var activeSkillId = dat is { ActiveSkillId.Length: > 0 } ? dat.ActiveSkillId : internalName;
+            var displayedName = dat is { DisplayedName.Length: > 0 } ? dat.DisplayedName : internalName;
+            var description = dat?.Description ?? string.Empty;
+            var iconDdsFile = dat?.IconDdsFile ?? string.Empty;
+            var isSupport = dat?.IsSupport ?? false;
+            var isGem = dat?.IsGem ?? false;
+            var isManuallyCasted = dat?.IsManuallyCasted ?? false;
+            var skillLevel = dat?.Level ?? 0; // 0 = the level row could not be read
+            var costMultiplier = dat?.CostMultiplier ?? 0;
+            var vaalSouls = dat?.VaalSouls ?? 0;
+            var vaalStoredUses = dat?.VaalStoredUses ?? 0;
+            var castTimeMs = dat?.CastTimeMs ?? 0;
+            var attackSpeedMult = dat?.AttackSpeedMultiplier ?? 0;
+            // Uses and cooldown come from the live details, not the .dat row.
+            var storedUses = details.TotalUses is >= 0 and <= 1000 ? details.TotalUses : 0;
+            var cooldownMs = details.TotalCooldownTimeInMs is >= 0 and <= 600000 ? details.TotalCooldownTimeInMs : 0;
 
             result.Add(new ActiveSkillInfo(
                 entry.ActiveSkillPtr,
@@ -669,10 +643,46 @@ public sealed class Actor : EntityComponent
                 vaalStoredUses,
                 castTimeMs,
                 attackSpeedMult,
-                skillId));
+                skillId)
+            { InternalName = internalName });
         }
 
         return result;
+    }
+
+    private sealed record LevelRowData(
+        int Level, int CostMultiplier, int VaalSouls, int VaalStoredUses, int AttackSpeedMultiplier,
+        string GrantedEffectId, bool IsSupport, int CastTimeMs,
+        string ActiveSkillId, string DisplayedName, string Description, string IconDdsFile, bool IsGem, bool IsManuallyCasted);
+
+    // .dat rows do not change while the game runs, so each one is only decoded once.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, LevelRowData> _levelRows = new();
+
+    /// <summary>Decodes a GrantedEffectsPerLevel row; null when it does not look like one.</summary>
+    private LevelRowData? ReadLevelRow(nint row)
+    {
+        if (row == 0) return null;
+        if (_levelRows.TryGetValue(row, out var cached)) return cached;
+
+        var level = Memory.Read<GrantedEffectsPerLevelDatOffset>(row);
+        if (level.Level is < 1 or > 100 || level.GrantedEffectDatPtr == 0) return null;
+        var effect = Memory.Read<GrantedEffectsDatOffset>(level.GrantedEffectDatPtr);
+        var effectId = DatText.ReadValidatedString(Memory, effect.Name, 96);
+        if (effectId.Length == 0) return null;
+
+        TryReadActiveSkillDat(effect.ActiveSkillRowPtr, out var activeId, out var displayedName, out var description,
+            out var icon, out var isGem, out var isManuallyCasted);
+
+        return _levelRows[row] = new LevelRowData(
+            level.Level,
+            level.CostMultiplier is >= 0 and <= 10000 ? level.CostMultiplier : 0,
+            level.VaalSouls is >= 0 and <= 10000 ? level.VaalSouls : 0,
+            level.VaalStoredUses is >= 0 and <= 100 ? level.VaalStoredUses : 0,
+            level.AttackSpeedMultiplier,
+            effectId,
+            effect.IsSupport,
+            effect.CastTime is >= 0 and <= 60000 ? effect.CastTime : 0,
+            activeId, displayedName, description, icon, isGem, isManuallyCasted);
     }
 
     /// <summary>Skill cooldown buckets read from <c>Actor.CooldownsPtr</c>.</summary>
@@ -705,6 +715,12 @@ public sealed class Actor : EntityComponent
         return result;
     }
 
+    /// <summary>The cooldown bucket for a skill, matched on the id-and-equipment value that both carry.
+    /// Null when the skill has no bucket.</summary>
+    public SkillCooldownInfo? GetCooldown(ActiveSkillInfo skill) =>
+        Cooldowns.FirstOrDefault(c => c.IdAndEquipmentInfo == skill.IdAndEquipmentInfo);
+
+    /// <summary>Lookup by the cooldown's own ActiveSkills.dat id. This is not <see cref="ActiveSkillInfo.SkillId"/>.</summary>
     public SkillCooldownInfo? GetCooldown(int activeSkillsDatId) =>
         Cooldowns.FirstOrDefault(c => c.ActiveSkillsDatId == activeSkillsDatId);
 
@@ -712,7 +728,8 @@ public sealed class Actor : EntityComponent
         ActiveSkills.FirstOrDefault(s =>
             s.ActiveSkillId.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase) ||
             s.GrantedEffectId.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase) ||
-            s.DisplayedName.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase));
+            s.DisplayedName.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase) ||
+            s.InternalName.Equals(skillIdOrName, StringComparison.OrdinalIgnoreCase));
 
     private bool TryReadActiveSkillDat(nint ptr, out string id, out string displayedName, out string description,
         out string iconDdsFile, out bool isGem, out bool isManuallyCasted)

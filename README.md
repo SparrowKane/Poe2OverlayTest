@@ -121,7 +121,7 @@ accepts the current value. The `WriteResult` says which check failed. No check c
 Changes are to the client's copy only, so values the server owns are not changed on the server.
 
 ## Offline Tests
-Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 88 `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution (138 checks total):
+Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 89 `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution (139 checks total):
     dotnet run --project tests/Poe2Overlay.Tests -c Release
 
 ## Plugin data folder
@@ -135,7 +135,7 @@ build folder), it falls back to a `data` folder next to the executable.
     player                local player entity, its components, and vitals
     ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
     stats [max]           player stat key/value pairs
-    skills                local player Actor.ActiveSkills and cooldown buckets
+    skills [raw|dump <name>] local player Actor.ActiveSkills and cooldown buckets (raw: record ids; dump: one skill's bytes)
     mods [hexaddr]        BaseItemType and decoded mods on hovered entity (or by address)
     plugins [reload|resetall|reset <name>] list loaded plugins, metadata, timings, and fault/disabled state (reload, reset all, or re-enable one)
     reloadoffsets         reload config/offsets.json at runtime without restarting

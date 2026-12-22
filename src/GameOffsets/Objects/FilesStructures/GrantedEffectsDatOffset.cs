@@ -15,6 +15,6 @@
         [FieldOffset(0x04C)] public int CastTime;             // PoE2 schema v7
         [FieldOffset(0x050)] public IntPtr ActiveSkillRowPtr;   // PoE2 schema v7 (foreignrow -> ActiveSkills)
         [FieldOffset(0x057)] public IntPtr ActiveSkillDatPtr;   // Legacy GH2 offset (verify live if used)
-        [FieldOffset(0x0A4)] public int SkillId;              // PoE2 schema v7
+        [FieldOffset(0x09C)] public int SkillId;              // PoE2 schema v7
     }
 }

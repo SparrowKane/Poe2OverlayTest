@@ -15,8 +15,8 @@ namespace GameOffsets.Objects.FilesStructures
         [FieldOffset(0x062)] public IntPtr NamePtr;
         [FieldOffset(0x06A)] public ModGenerationType GenerationType;
         [FieldOffset(0x07E)] public int Stat1Value;
-        [FieldOffset(0x082)] public int Stat2Value;
-        [FieldOffset(0x086)] public int Stat3Value;
-        [FieldOffset(0x08A)] public int Stat4Value;
+        [FieldOffset(0x086)] public int Stat2Value;
+        [FieldOffset(0x08E)] public int Stat3Value;
+        [FieldOffset(0x096)] public int Stat4Value;
     }
 }

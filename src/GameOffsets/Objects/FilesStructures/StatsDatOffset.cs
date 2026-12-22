@@ -14,11 +14,11 @@ namespace GameOffsets.Objects.FilesStructures
         [FieldOffset(0x00B)] public StatSemantic Semantic;
         [FieldOffset(0x00F)] public bool IsParty;
         [FieldOffset(0x010)] public bool IsVirtual;
-        [FieldOffset(0x031)] public bool IsProxied;
-        [FieldOffset(0x032)] public uint Hash32;
-        [FieldOffset(0x056)] public bool CannotGrantToMinion;
-        [FieldOffset(0x057)] public bool IsApplyDamageFunctionStat;
-        [FieldOffset(0x058)] public bool IsScalable;
-        [FieldOffset(0x079)] public bool WeaponHandCheck;
+        [FieldOffset(0x021)] public bool IsProxied;
+        [FieldOffset(0x022)] public uint Hash32;
+        [FieldOffset(0x046)] public bool CannotGrantToMinion;
+        [FieldOffset(0x047)] public bool IsApplyDamageFunctionStat;
+        [FieldOffset(0x048)] public bool IsScalable;
+        [FieldOffset(0x069)] public bool WeaponHandCheck;
     }
 }

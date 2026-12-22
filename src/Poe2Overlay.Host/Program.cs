@@ -356,61 +356,109 @@ void SkillsCommand(string[] parts)
         ProbeSkillsRaw(actor);
         return;
     }
+    if (parts.Length > 1 && parts[1].Equals("dump", StringComparison.OrdinalIgnoreCase))
+    {
+        if (parts.Length > 2) DumpSkill(actor, parts[2]);
+        else Console.WriteLine("Usage: skills dump <name>   (internal name, for example MoltenForge)");
+        return;
+    }
 
     var skills = actor.ActiveSkills;
     Console.WriteLine($"Active skills ({skills.Count}):");
     foreach (var s in skills)
     {
-        var label = s.DisplayedName.Length > 0 ? s.DisplayedName : (s.ActiveSkillId.Length > 0 ? s.ActiveSkillId : s.GrantedEffectId);
-        Console.WriteLine($"  lvl {s.SkillLevel,2}  {label,-32} id={s.SkillId}  uses={s.TotalUses}  cd={s.CooldownMs}ms  cast={s.CastTimeMs}ms  gem={s.IsGem}  support={s.IsSupport}");
+        var label = s.DisplayedName.Length > 0 ? s.DisplayedName : s.InternalName;
+        if (s.InternalName.Length > 0 && s.InternalName != label) label += $" [{s.InternalName}]";
+        var fromRow = s.SkillLevel > 0
+            ? $"cast={s.CastTimeMs}ms  gem={s.IsGem}  support={s.IsSupport}"
+            : "cast=-  gem=-  support=-";
+        Console.WriteLine($"  lvl {(s.SkillLevel > 0 ? s.SkillLevel.ToString() : "-"),2}  {label,-48} id={s.SkillId}  uses={s.TotalUses}  cd={s.CooldownMs}ms  {fromRow}");
     }
 
     var cds = actor.Cooldowns;
     Console.WriteLine($"Cooldowns ({cds.Count}):");
     foreach (var c in cds)
-        Console.WriteLine($"  skill=0x{(uint)c.ActiveSkillsDatId:X8}  active={c.ActiveCooldownCount}/{c.MaxUses}  total={c.TotalCooldownTimeMs}ms  cannotUse={c.CannotBeUsed}");
+        Console.WriteLine($"  {skills.FirstOrDefault(s => s.IdAndEquipmentInfo == c.IdAndEquipmentInfo)?.DisplayedName ?? "?",-32} datId=0x{(uint)c.ActiveSkillsDatId:X8}  active={c.ActiveCooldownCount}/{c.MaxUses}  total={c.TotalCooldownTimeMs}ms  cannotUse={c.CannotBeUsed}");
 }
 
 void ProbeSkillsRaw(Poe2Overlay.Core.Entities.Components.Actor actor)
 {
     var skillsOff = (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameOffsets.Objects.Components.ActorOffset>(nameof(GameOffsets.Objects.Components.ActorOffset.ActiveSkillsPtr));
-    var entries = memory!.ReadStdVector<GameOffsets.Objects.Components.ActiveSkillStructure>(actor.Address + skillsOff, 64);
-    Console.WriteLine($"Actor 0x{actor.Address:X} ActiveSkills vector has {entries.Length} entries (showing first {Math.Min(entries.Length, 3)}):");
-    for (var i = 0; i < Math.Min(entries.Length, 3); i++)
+    var entries = memory!.ReadStdVector<GameOffsets.Objects.Components.ActiveSkillStructure>(actor.Address + skillsOff, 256);
+    Console.WriteLine($"Actor 0x{actor.Address:X} ActiveSkills: {entries.Length} entries");
+    Console.WriteLine("  [i] UnknownId  name  u16  b0,b1 | uses, cooldown");
+
+    for (var i = 0; i < entries.Length; i++)
     {
         var ptr = entries[i].ActiveSkillPtr;
+        if (ptr == 0) continue;
         var details = memory.Read<GameOffsets.Objects.Components.ActiveSkillDetails>(ptr);
-        var geplPtr = details.GrantedEffectsPerLevelDatRow;
-        Console.WriteLine($"\n[{i}] ActiveSkillDetails 0x{ptr:X}  +0x48=0x{geplPtr:X}  UnknownId=0x{details.UnknownIdAndEquipmentInfo:X}");
-
-        var detailBytes = memory.ReadBytes(ptr, 0x70);
-        if (detailBytes is not null)
+        var rec = details.GrantedEffectsPerLevelDatRow;
+        if (rec == 0)
         {
-            Console.WriteLine("  ActiveSkillDetails ptrs (0x00..0x68):");
-            for (var off = 0; off < 0x70; off += 8)
+            Console.WriteLine($"  [{i,2}] 0x{details.UnknownIdAndEquipmentInfo:X8}  (no record)");
+            continue;
+        }
+
+        var namePtr = memory.ReadPointer(rec);
+        var name = namePtr != 0 ? TryReadAsciiUtf16(namePtr) : "";
+        var id16 = memory.Read<ushort>(rec + 0x08);
+        var b0 = memory.Read<byte>(rec + 0x0A);
+        var b1 = memory.Read<byte>(rec + 0x0B);
+        Console.WriteLine($"  [{i,2}] 0x{details.UnknownIdAndEquipmentInfo:X8}  {name,-32} 0x{id16:X4}  {b0},{b1} | " +
+                          $"{details.TotalUses}, {details.TotalCooldownTimeInMs}ms");
+    }
+
+    var cooldowns = actor.Cooldowns;
+    Console.WriteLine($"Cooldowns: {cooldowns.Count}");
+    foreach (var cd in cooldowns)
+        Console.WriteLine($"  UnknownId=0x{cd.IdAndEquipmentInfo:X8}  datId=0x{(uint)cd.ActiveSkillsDatId:X8}  maxUses={cd.MaxUses}  total={cd.TotalCooldownTimeMs}ms  active={cd.ActiveCooldownCount}");
+}
+
+void DumpSkill(Poe2Overlay.Core.Entities.Components.Actor actor, string wanted)
+{
+    var skillsOff = (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameOffsets.Objects.Components.ActorOffset>(nameof(GameOffsets.Objects.Components.ActorOffset.ActiveSkillsPtr));
+    var entries = memory!.ReadStdVector<GameOffsets.Objects.Components.ActiveSkillStructure>(actor.Address + skillsOff, 256);
+    var found = 0;
+    foreach (var entry in entries)
+    {
+        if (entry.ActiveSkillPtr == 0) continue;
+        var details = memory.Read<GameOffsets.Objects.Components.ActiveSkillDetails>(entry.ActiveSkillPtr);
+        var rec = details.GrantedEffectsPerLevelDatRow;
+        var namePtr = rec != 0 ? memory.ReadPointer(rec) : 0;
+        var name = namePtr != 0 ? TryReadAsciiUtf16(namePtr) : "";
+        if (!name.Equals(wanted, StringComparison.OrdinalIgnoreCase)) continue;
+        found++;
+
+        Console.WriteLine($"\n{name}  UnknownId=0x{details.UnknownIdAndEquipmentInfo:X8}  details=0x{entry.ActiveSkillPtr:X}");
+        HexDump("ActiveSkillDetails", entry.ActiveSkillPtr, 0x100);
+
+        // +0x58 is the GrantedEffectsPerLevel row for the skill's level.
+        var levelRow = memory.ReadPointer(entry.ActiveSkillPtr + 0x58);
+        if (levelRow == 0) { Console.WriteLine("  +0x58 is null"); continue; }
+        var level = memory.Read<GameOffsets.Objects.FilesStructures.GrantedEffectsPerLevelDatOffset>(levelRow);
+        Console.WriteLine($"  +0x58 row 0x{levelRow:X}: Level={level.Level}  Cooldown={level.Cooldown}  StoredUses={level.StoredUses}");
+        if (level.GrantedEffectDatPtr != 0)
+        {
+            var effect = memory.Read<GameOffsets.Objects.FilesStructures.GrantedEffectsDatOffset>(level.GrantedEffectDatPtr);
+            Console.WriteLine($"    GrantedEffect: Id=\"{TryReadAsciiUtf16(effect.Name)}\"  SkillID={effect.SkillId}  CastTime={effect.CastTime}  IsSupport={effect.IsSupport}");
+            if (effect.ActiveSkillRowPtr != 0)
             {
-                var cand = BitConverter.ToInt64(detailBytes, off);
-                if (cand is <= 0x10000 or >= 0x7FFFFFFFFFFF) continue;
-                var directStr = TryReadAsciiUtf16((nint)cand);
-                var derefPtr = memory.ReadPointer((nint)cand);
-                var derefStr = derefPtr != 0 ? TryReadAsciiUtf16(derefPtr) : "";
-                if (directStr.Length > 0 || derefStr.Length > 0)
-                    Console.WriteLine($"    +0x{off:X2}=0x{cand:X}" + (directStr.Length > 0 ? $"  str=\"{directStr}\"" : "") + (derefStr.Length > 0 ? $"  [+0]->\"{derefStr}\"" : ""));
+                var active = memory.Read<GameOffsets.Objects.FilesStructures.ActiveSkillsDatOffset>(effect.ActiveSkillRowPtr);
+                Console.WriteLine($"    ActiveSkill: Id=\"{TryReadAsciiUtf16(active.IdPtr)}\"  DisplayedName=\"{TryReadAsciiUtf16(active.DisplayedNamePtr)}\"  IsGem={active.IsGem}");
             }
         }
+        HexDump("+0x58 row", levelRow, 0x78);
+    }
+    if (found == 0) Console.WriteLine($"No skill named '{wanted}'. Run 'skills' for the names.");
 
-        if (geplPtr == 0) continue;
-        Console.WriteLine("  +0x48 table stride 0x1C (first 3 records):");
-        for (var r = 0; r < 3; r++)
-        {
-            var rec = geplPtr + r * 0x1C;
-            var strPtr = memory.ReadPointer(rec);
-            var id16 = memory.Read<ushort>(rec + 0x08);
-            var b0 = memory.Read<byte>(rec + 0x0A);
-            var b1 = memory.Read<byte>(rec + 0x0B);
-            var s = strPtr != 0 ? TryReadAsciiUtf16(strPtr) : "";
-            Console.WriteLine($"    [{r}] +0x{r * 0x1C:X2}: ptr=0x{strPtr:X} \"{s}\"  u16=0x{id16:X4}  b={b0},{b1}");
-        }
+    void HexDump(string title, nint address, int length)
+    {
+        var bytes = memory!.ReadBytes(address, length);
+        if (bytes is null) { Console.WriteLine($"  {title}: could not read"); return; }
+        Console.WriteLine($"  {title}:");
+        for (var off = 0; off < bytes.Length; off += 16)
+            Console.WriteLine($"    +0x{off:X2}  {BitConverter.ToString(bytes, off, Math.Min(16, bytes.Length - off)).Replace('-', ' ')}");
     }
 }
 

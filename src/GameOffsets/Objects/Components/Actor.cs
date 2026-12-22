@@ -36,6 +36,9 @@ namespace GameOffsets.Objects.Components
         //[FieldOffset(0x20)] public IntPtr UselessPtr1;
         //[FieldOffset(0x28)] public IntPtr Pad0x28;
         [FieldOffset(0x50)] public IntPtr GrantedEffectStatSetsPerLevelDatRow;
+        // Verified live: the GrantedEffectsPerLevel row for the skill's level. (The field at 0x48 keeps its
+        // GameHelper2 name, but what it points to is a small record holding the internal name and id.)
+        [FieldOffset(0x58)] public IntPtr PerLevelRowPtr;
         //[FieldOffset(0x38)] public IntPtr UselessPtr2;
         //[FieldOffset(0x40)] public IntPtr Pad0x40;
         //[FieldOffset(0x80)] public bool CanBeUsedWithWeapon;

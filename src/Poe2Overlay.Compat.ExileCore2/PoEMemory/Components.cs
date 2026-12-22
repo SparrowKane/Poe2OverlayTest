@@ -332,6 +332,7 @@ public sealed class Actor : EntityComponent
     public int CooldownCount => _core.CooldownCount;
     public IReadOnlyList<CoreComponents.ActiveSkillInfo> ActiveSkills => _core.ActiveSkills;
     public IReadOnlyList<CoreComponents.SkillCooldownInfo> Cooldowns => _core.Cooldowns;
+    public CoreComponents.SkillCooldownInfo? GetCooldown(CoreComponents.ActiveSkillInfo skill) => _core.GetCooldown(skill);
     public CoreComponents.SkillCooldownInfo? GetCooldown(int activeSkillsDatId) => _core.GetCooldown(activeSkillsDatId);
     public CoreComponents.ActiveSkillInfo? GetSkill(string skillIdOrName) => _core.GetSkill(skillIdOrName);
     public IReadOnlyList<DeployedEntityStructure> DeployedEntities => _core.DeployedEntities;

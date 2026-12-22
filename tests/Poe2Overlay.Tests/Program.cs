@@ -37,8 +37,8 @@ CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.IsTown), 0x014);
 CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.HasWaypoint), 0x015);
 CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.AreaLevel), 0x026);
 CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.Hash16), 0x02A);
-CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.IsMapArea), 0x0E4);
-CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.MaxLevel), 0x12A);
+CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.IsMapArea), 0x0DC);
+CheckOffset<WorldAreaDatOffsets>(nameof(WorldAreaDatOffsets.MaxLevel), 0x122);
 
 CheckOffset<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Name), 0x000);
 CheckOffset<BuffDefinitionsOffset>(nameof(BuffDefinitionsOffset.Description), 0x008);
@@ -63,7 +63,7 @@ CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.LifeLeech), 
 CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.CastTime), 0x04C);
 CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.ActiveSkillRowPtr), 0x050);
 CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.ActiveSkillDatPtr), 0x057);
-CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.SkillId), 0x0A4);
+CheckOffset<GrantedEffectsDatOffset>(nameof(GrantedEffectsDatOffset.SkillId), 0x09C);
 
 CheckOffset<GrantedEffectsPerLevelDatOffset>(nameof(GrantedEffectsPerLevelDatOffset.GrantedEffectDatPtr), 0x000);
 CheckOffset<GrantedEffectsPerLevelDatOffset>(nameof(GrantedEffectsPerLevelDatOffset.Level), 0x010);
@@ -94,12 +94,13 @@ CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsWeaponLocal), 0x00A);
 CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.Semantic), 0x00B);
 CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsParty), 0x00F);
 CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsVirtual), 0x010);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsProxied), 0x031);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.Hash32), 0x032);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.CannotGrantToMinion), 0x056);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsApplyDamageFunctionStat), 0x057);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsScalable), 0x058);
-CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.WeaponHandCheck), 0x079);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsProxied), 0x021);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.Hash32), 0x022);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.CannotGrantToMinion), 0x046);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsApplyDamageFunctionStat), 0x047);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.IsScalable), 0x048);
+CheckOffset<StatsDatOffset>(nameof(StatsDatOffset.WeaponHandCheck), 0x069);
+CheckOffset<GameOffsets.Objects.Components.ActiveSkillDetails>(nameof(GameOffsets.Objects.Components.ActiveSkillDetails.PerLevelRowPtr), 0x58);
 
 CheckOffset<BaseItemTypesDatOffset>(nameof(BaseItemTypesDatOffset.IdPtr), 0x000);
 CheckOffset<BaseItemTypesDatOffset>(nameof(BaseItemTypesDatOffset.ItemClassRowPtr), 0x008);
@@ -122,9 +123,9 @@ CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Domain), 0x05E);
 CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.NamePtr), 0x062);
 CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.GenerationType), 0x06A);
 CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat1Value), 0x07E);
-CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat2Value), 0x082);
-CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat3Value), 0x086);
-CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat4Value), 0x08A);
+CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat2Value), 0x086);
+CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat3Value), 0x08E);
+CheckOffset<ModsDatOffset>(nameof(ModsDatOffset.Stat4Value), 0x096);
 
 Console.WriteLine("\n=== 2. RePoEData Offline Loading Tests ===");
 var tempDir = Path.Combine(Path.GetTempPath(), $"poe2overlay_test_{Guid.NewGuid():N}");

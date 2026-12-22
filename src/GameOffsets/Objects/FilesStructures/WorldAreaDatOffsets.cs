@@ -14,7 +14,7 @@
         // Additional fields from PoE2 schema v7 (WorldAreas):
         [FieldOffset(0x026)] public int AreaLevel;
         [FieldOffset(0x02A)] public ushort Hash16;
-        [FieldOffset(0x0E4)] public bool IsMapArea;
-        [FieldOffset(0x12A)] public int MaxLevel;
+        [FieldOffset(0x0DC)] public bool IsMapArea;
+        [FieldOffset(0x122)] public int MaxLevel;
     }
 }
