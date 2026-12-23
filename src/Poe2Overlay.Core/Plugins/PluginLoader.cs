@@ -44,13 +44,17 @@ public sealed class PluginLoader
     // shut down while one of its own callbacks is still running.
     private readonly ReaderWriterLockSlim _runGate = new();
     private readonly List<AssemblyLoadContext> _loadContexts = new();
-    private readonly ConcurrentDictionary<IPlugin, int> _consecutiveFaults = new();
+    // Counted per phase: a Tick that succeeds says nothing about a Render that keeps throwing, and the reverse.
+    private readonly ConcurrentDictionary<(IPlugin Plugin, string Phase), int> _consecutiveFaults = new();
     private readonly ConcurrentDictionary<IPlugin, bool> _disabled = new();
     private readonly ConcurrentDictionary<IPlugin, PluginRuntimeStats> _stats = new();
     private readonly HashSet<string> _reportedFaults = new(); // guarded by itself: Tick and Render run on different threads
     private Action<string> _log = _ => { };
 
     public IReadOnlyList<IPlugin> Plugins => _plugins;
+
+    /// <summary>Called after each Tick and Render with the plugin name, phase, time and garbage collection pause within it.</summary>
+    public Action<string, string, double, double>? Timed { get; set; }
 
     /// <summary>Returns true if the plugin was automatically disabled due to repeated faults.</summary>
     public bool IsDisabled(IPlugin plugin) => _disabled.ContainsKey(plugin);
@@ -59,11 +63,12 @@ public sealed class PluginLoader
     public PluginDiagnostics GetDiagnostics(IPlugin plugin)
     {
         _stats.TryGetValue(plugin, out var stats);
-        _consecutiveFaults.TryGetValue(plugin, out var consecutive);
+        _consecutiveFaults.TryGetValue((plugin, "Tick"), out var tickFaults);
+        _consecutiveFaults.TryGetValue((plugin, "Render"), out var renderFaults);
         return new PluginDiagnostics(
             Name: plugin.Name,
             IsDisabled: _disabled.ContainsKey(plugin),
-            ConsecutiveFaults: consecutive,
+            ConsecutiveFaults: Math.Max(tickFaults, renderFaults),
             TotalFaults: stats is null ? 0 : Volatile.Read(ref stats.TotalFaults),
             TickCount: stats is null ? 0 : Volatile.Read(ref stats.TickCount),
             RenderCount: stats is null ? 0 : Volatile.Read(ref stats.RenderCount),
@@ -88,7 +93,8 @@ public sealed class PluginLoader
     /// <summary>Re-enables a plugin that was disabled after repeated faults and clears its consecutive fault counter.</summary>
     public void ResetFaults(IPlugin plugin)
     {
-        _consecutiveFaults.TryRemove(plugin, out _);
+        _consecutiveFaults.TryRemove((plugin, "Tick"), out _);
+        _consecutiveFaults.TryRemove((plugin, "Render"), out _);
         _disabled.TryRemove(plugin, out _);
     }
 
@@ -130,7 +136,7 @@ public sealed class PluginLoader
     /// Atomically shuts down currently loaded plugins, unloads collectible contexts, and reloads all plugins from
     /// <paramref name="directory"/> using in-memory collectible contexts.
     /// </summary>
-    public void ReloadCollectible(string directory, PluginContext context, Action? beforeUnload = null)
+    public void ReloadCollectible(string directory, PluginContext context, Action? beforeUnload = null, Action? afterUnload = null)
     {
         lock (_lifecycleGate)
         {
@@ -143,6 +149,8 @@ public sealed class PluginLoader
             {
                 ShutdownAllUnlocked();
                 lock (_reportedFaults) _reportedFaults.Clear();
+                try { afterUnload?.Invoke(); }
+                catch (Exception ex) { context.Log($"[plugin] post-unload hook failed: {ex.Message}"); }
                 LoadInternalUnlocked(directory, context, collectible: true);
             }
             finally { _runGate.ExitWriteLock(); }
@@ -249,7 +257,7 @@ public sealed class PluginLoader
 
     // A faulty plugin is skipped for that call and the others keep running, but the fault is no longer silent:
     // it is logged once per plugin, phase and message (Tick and Render run many times a second).
-    // After MaxConsecutiveFaults throws in a row, the plugin is disabled until ResetFaults is called.
+    // After MaxConsecutiveFaults throws in a row from Tick or from Render, the plugin is disabled until ResetFaults is called.
     public void Tick()
     {
         _runGate.EnterReadLock();
@@ -259,11 +267,12 @@ public sealed class PluginLoader
             {
                 if (_disabled.ContainsKey(p)) continue;
                 var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
+                var gcStart = GC.GetTotalPauseDuration();
                 var start = Stopwatch.GetTimestamp();
                 try
                 {
                     p.Tick();
-                    _consecutiveFaults.TryRemove(p, out _);
+                    _consecutiveFaults.TryRemove((p, "Tick"), out _);
                 }
                 catch (Exception ex) { ReportFault(p, "Tick", ex); }
                 finally
@@ -272,6 +281,7 @@ public sealed class PluginLoader
                     Interlocked.Increment(ref stats.TickCount);
                     Volatile.Write(ref stats.LastTickMs, elapsed);
                     UpdateMax(ref stats.MaxTickMs, elapsed);
+                    Timed?.Invoke(p.Name, "Tick", elapsed, (GC.GetTotalPauseDuration() - gcStart).TotalMilliseconds);
                 }
             }
         }
@@ -287,11 +297,12 @@ public sealed class PluginLoader
             {
                 if (_disabled.ContainsKey(p)) continue;
                 var stats = _stats.GetOrAdd(p, static _ => new PluginRuntimeStats());
+                var gcStart = GC.GetTotalPauseDuration();
                 var start = Stopwatch.GetTimestamp();
                 try
                 {
                     p.Render(canvas);
-                    _consecutiveFaults.TryRemove(p, out _);
+                    _consecutiveFaults.TryRemove((p, "Render"), out _);
                 }
                 catch (Exception ex) { ReportFault(p, "Render", ex); }
                 finally
@@ -300,6 +311,7 @@ public sealed class PluginLoader
                     Interlocked.Increment(ref stats.RenderCount);
                     Volatile.Write(ref stats.LastRenderMs, elapsed);
                     UpdateMax(ref stats.MaxRenderMs, elapsed);
+                    Timed?.Invoke(p.Name, "Render", elapsed, (GC.GetTotalPauseDuration() - gcStart).TotalMilliseconds);
                 }
             }
         }
@@ -351,7 +363,7 @@ public sealed class PluginLoader
         Volatile.Write(ref stats.LastError, message);
         Volatile.Write(ref stats.LastErrorPhase, phase);
 
-        var count = _consecutiveFaults.AddOrUpdate(plugin, 1, static (_, c) => c + 1);
+        var count = _consecutiveFaults.AddOrUpdate((plugin, phase), 1, static (_, c) => c + 1);
         if (count >= MaxConsecutiveFaults && _disabled.TryAdd(plugin, true))
             _log($"[plugin] {plugin.Name} disabled after {count} consecutive faults (last in {phase}).");
 

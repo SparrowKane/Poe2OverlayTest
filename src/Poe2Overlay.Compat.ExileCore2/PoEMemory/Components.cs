@@ -20,6 +20,7 @@ public abstract class EntityComponent
 /// <summary>Resource vital snapshot (life, mana, energy shield).</summary>
 public readonly record struct Vital(int Current, int Total, int ReservedTotal)
 {
+    public int Max => Total;
     public int Unreserved => Total - ReservedTotal;
     public float Fraction => Total <= 0 ? 0f : Math.Clamp(Current / (float)Total, 0f, 1f);
     public int Percent => (int)Math.Round(Fraction * 100f);
@@ -52,6 +53,7 @@ public sealed class Life : EntityComponent
     public int MaxMana => _core.Mana.Total;
     public int ReservedMana => _core.Mana.ReservedTotal;
     public float ManaPercentage => _core.Mana.Fraction;
+    public float MPPercentage => _core.Mana.Fraction;
 
     public int CurES => _core.EnergyShield.Current;
     public int MaxES => _core.EnergyShield.Total;
@@ -72,6 +74,7 @@ public sealed class Render : EntityComponent
 
     public CoreComponents.Render Core => _core;
     public Vector3 PosNum => _core.Pos;
+    public Vector3 Pos => _core.Pos;
     public float TerrainHeight => _core.TerrainHeight;
 }
 
@@ -89,6 +92,7 @@ public sealed class Positioned : EntityComponent
 
     public CoreComponents.Positioned Core => _core;
     public Vector2 GridPosNum => _core.GridPos;
+    public Vector2 GridPos => _core.GridPos;
     public byte Reaction => _core.Reaction;
     public bool IsHostile => _core.IsHostile;
 }
@@ -168,6 +172,7 @@ public sealed class Mods : EntityComponent
     public IReadOnlyList<CoreComponents.ItemMod> ImplicitMods => _core.ImplicitMods;
     public IReadOnlyList<CoreComponents.ItemMod> ExplicitMods => _core.ExplicitMods;
     public IReadOnlyList<CoreComponents.ItemMod> EnchantMods => _core.EnchantMods;
+    public IReadOnlyList<CoreComponents.ItemMod> EnchantedMods => _core.EnchantMods;
     public IReadOnlyList<CoreComponents.ItemMod> HellscapeMods => _core.HellscapeMods;
     public IReadOnlyList<CoreComponents.ItemMod> CrucibleMods => _core.CrucibleMods;
     public IReadOnlyList<CoreComponents.ItemMod> ItemMods => _core.AllMods;
@@ -403,6 +408,11 @@ public sealed class Buffs : EntityComponent
     public IReadOnlyList<CoreComponents.StatusEffect> BuffsList => _core.StatusEffects;
     public CoreComponents.StatusEffect? GetBuff(string name) => _core.GetBuff(name);
     public bool HasBuff(string name) => _core.HasBuff(name);
+    public bool TryGetBuff(string name, out CoreComponents.StatusEffect buff)
+    {
+        buff = _core.GetBuff(name)!;
+        return buff is not null;
+    }
 }
 
 public sealed class Stats : EntityComponent
@@ -422,6 +432,7 @@ public sealed class Stats : EntityComponent
     public IReadOnlyDictionary<int, int> StatsChangedByItems => _core.StatsChangedByItems;
     public IReadOnlyDictionary<int, int> StatsChangedByBuffsAndActions => _core.StatsChangedByBuffsAndActions;
     public int CurrentWeaponIndex => _core.CurrentWeaponIndex;
+    public int ActiveWeaponSetIndex => _core.CurrentWeaponIndex;
     public bool IsShapeshifted => _core.IsShapeshifted;
     public int GetValue(int key) => _core.GetValue(key);
     public int GetValue(string statId) => _core.GetValue(statId);

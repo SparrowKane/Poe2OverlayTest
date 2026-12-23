@@ -121,6 +121,7 @@ public sealed class LootHighlighterPlugin : BaseSettingsPlugin<LootHighlighterSe
             if (GameController.WorldToScreen(label.WorldPos) is not { } p) continue;
             if (p.X < 0 || p.Y < 0 || p.X > screen.X || p.Y > screen.Y) continue;
 
+            using var scaled = Graphics.At(p);
             var size = Graphics.MeasureText(label.Text);
             var box = new RectangleF(p.X - size.X * 0.5f - 4f, p.Y - size.Y - 12f, size.X + 8f, size.Y + 4f);
             Graphics.DrawBox(box, Color.FromArgb(205, 18, 18, 22));

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using GameOffsets.Objects.FilesStructures;
 using Poe2Overlay.Core.Api;
+using Poe2Overlay.Core.Diagnostics;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
 using Poe2Overlay.Core.Offsets;
@@ -173,7 +174,12 @@ try
             "inventory_height": 1,
             "drop_level": 12,
             "tags": ["currency"]
-          }
+          },
+          "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourStaff5": {
+            "name": "Pyrophyte Staff",
+            "skills_granted": ["Metadata/Items/Gem/SkillGemSolarOrb"]
+          },
+          "Metadata/Items/Gem/SkillGemSolarOrb": { "name": "Solar Orb" }
         }
         """);
     File.WriteAllText(Path.Combine(tempDir, "buffs.json"), """
@@ -198,6 +204,37 @@ try
         RePoEData.TryGetWorldArea("G1_1", out var area) && area.Name == "The Riverbank" && area.Act == 1);
     Check("RePoEData.TryGetBaseItem(\"Chaos Orb\")",
         RePoEData.TryGetBaseItem("Metadata/Items/Currency/CurrencyRerollRare", out var item) && item.Name == "Chaos Orb");
+    Check("RePoEData.GrantedSkillNames resolves inherent skills",
+        RePoEData.TryGetBaseItem("Metadata/Items/Weapons/TwoHandWeapons/Staves/FourStaff5", out var staff)
+        && RePoEData.GrantedSkillNames(staff) is ["Solar Orb"]);
+    Check("GrantedSkills matches unique mod ids to skill names",
+        GrantedSkills.KeyFromModId("UniqueGrantsCandlemakersIncinerate1") == GrantedSkills.Key("Candlemaker's Incinerate")
+        && GrantedSkills.KeyFromModId("UniqueGrantsRadianceSkill1") == GrantedSkills.Key("Radiance")
+        && GrantedSkills.KeyFromModId("UniqueFireResist2") is null);
+    Check("GrantedSkills matches minion skill names and reads the weapon set",
+        GrantedSkills.Matches(GrantedSkills.Key("Skeletal Warrior"), "Skeletal Warrior Minion")
+        && !GrantedSkills.Matches(GrantedSkills.Key("Solar Orb"), "Contagion")
+        && GrantedSkills.WeaponSet(0x82C00040) == 1 && GrantedSkills.WeaponSet(0x82C00041) == 2);
+    ActiveSkillLevel[] active =
+    [
+        new("Candlemaker's Incinerate", 8, 1), new("Candlemaker's Incinerate", 9, 2),
+        new("Skeletal Warrior Minion", 5, 2),
+    ];
+    string[] gloveMods = ["UniqueFireResist2", "UniqueGrantsCandlemakersIncinerate1"];
+    Check("GrantedSkills.Resolve shows both weapon sets for armour",
+        GrantedSkills.Resolve([], gloveMods, active, InventoryId.Gloves) is [var glove]
+        && glove.ToString() == "Level 8 (set 1), 9 (set 2) Candlemaker's Incinerate");
+    Check("GrantedSkills.Resolve uses a weapon's own set",
+        GrantedSkills.Resolve(["Skeletal Warrior"], [], active, InventoryId.OffhandSwap) is [var sceptre]
+        && sceptre.ToString() == "Level 5 Skeletal Warrior");
+    Check("GrantedSkills.Resolve gives no level for an unequipped item",
+        GrantedSkills.Resolve(["Solar Orb"], gloveMods, active, null) is [var loose] && loose.ToString() == "Solar Orb");
+    Check("BuffKind covers hex, herald and charm, and a hex counts as a debuff",
+        new BuffInfo("curse_vulnerability", 0, 0, 1, false, 5) is { Kind: BuffKind.Hex, IsDebuff: true }
+        && new BuffInfo("herald_of_blood", 0, 0, 1, false, 13) is { Kind: BuffKind.Herald, IsDebuff: false }
+        && new BuffInfo("utility_charm_fire_resistance", 0, 0, 1, false, 17).Kind == BuffKind.Charm);
+    Check("BuffKind covers marks, and a mark counts as a debuff",
+        new BuffInfo("freezing_mark", 0, 0, 1, false, 14) is { Kind: BuffKind.Mark, IsDebuff: true });
     Check("RePoEData.TryGetBuff(\"tailwind\")",
         RePoEData.TryGetBuff("tailwind", out var buff) && buff.Name == "Tailwind" && buff.Removable);
     Check("RePoEData.TryFindBaseItemByName hits case-insensitively",
@@ -249,6 +286,12 @@ Check("FaultyPlugin disabled again after consecutive faults", loader.IsDisabled(
 loader.ResetAllFaults();
 Check("ResetAllFaults re-enables disabled plugins", !loader.IsDisabled(faulty));
 Check("GetMetadata returns IPluginMetadata", PluginLoader.GetMetadata(faulty)?.ApiKind == PluginApiKind.Core);
+
+var renderLoader = new PluginLoader();
+var renderFaulty = new RenderFaultPlugin();
+((List<IPlugin>)field.GetValue(renderLoader)!).Add(renderFaulty);
+for (var i = 0; i < 10; i++) { renderLoader.Tick(); renderLoader.Render(new NullCanvas()); }
+Check("Render faults disable a plugin even while its Tick succeeds", renderLoader.IsDisabled(renderFaulty));
 
 var baseCtx = new PluginContext
 {
@@ -313,6 +356,15 @@ try
     Check("SettingsStore round-trips TextNode", reloaded.Label.Value == "CustomLabel");
     Check("SettingsStore round-trips ListNode", reloaded.Mode.Value == "Beta");
 
+    SettingsStore.Flush();
+    var onDisk = File.ReadAllText(settingsPath);
+    using (new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        SettingsStore.Load<SampleSettings>(settingsPath);
+    SettingsStore.Save(new SampleSettings(), settingsPath);
+    SettingsStore.Flush();
+    Check("SettingsStore does not overwrite a file it could not open", File.ReadAllText(settingsPath) == onDisk);
+    Check("SettingsStore reads the file again once it is free", SettingsStore.Load<SampleSettings>(settingsPath).MaxRange.Value == 42);
+
     var corruptPath = Path.Combine(storeTemp, "CorruptPlugin.json");
     File.WriteAllText(corruptPath, "{ invalid json !!!");
     var fallback = SettingsStore.Load<SampleSettings>(corruptPath);
@@ -323,11 +375,17 @@ try
     var bakSettings = new SampleSettings();
     bakSettings.MaxRange.Value = 77;
     SettingsStore.Save(bakSettings, bakPath);
+    Check("SettingsStore Flush waits for the file", SettingsStore.Flush() && File.Exists(bakPath));
     bakSettings.MaxRange.Value = 99;
     SettingsStore.Save(bakSettings, bakPath); // creates .bak with MaxRange = 77
+    SettingsStore.Flush();
     File.WriteAllText(bakPath, "{ broken !");
     var restored = SettingsStore.Load<SampleSettings>(bakPath);
     Check("SettingsStore restores from .bak on corrupt JSON", restored.MaxRange.Value == 77);
+
+    var combined = Poe2Overlay.Core.Entities.Components.Stats.Combine(
+        new Dictionary<int, int> { [1] = 583, [2] = 7 }, new Dictionary<int, int> { [1] = 583, [3] = 4 });
+    Check("Stats in both lists are not added twice", combined.Count == 3 && combined[1] == 583 && combined[2] == 7 && combined[3] == 4);
 
     var logBuf = new LogBuffer(capacity: 3);
     logBuf.Add("one");
@@ -420,6 +478,41 @@ else
     Console.WriteLine("  [SKIP] Host Release plugins directory not found for compat resolution check.");
 }
 
+var watch = new AreaWatch();
+Check("AreaWatch waits while no area can be read", !watch.Update(5, 0, 0));
+Check("AreaWatch reports the first readable area once", watch.Update(5, 0x1000, 7) && !watch.Update(5, 0x1000, 7));
+Check("AreaWatch waits between characters even if the counter moves", !watch.Update(6, 0, 0));
+Check("AreaWatch reports the area that arrives after the counter moved", watch.Update(6, 0x2000, 8));
+Check("AreaWatch reports a different area under the same counter", watch.Update(6, 0x3000, 9));
+
+Check("CrashLog recognises an access violation", CrashLog.DescribeCrashCode(0xC0000005)?.StartsWith("access violation") == true);
+Check("CrashLog does not call a normal or forced exit a crash",
+    CrashLog.DescribeCrashCode(0) is null && CrashLog.DescribeCrashCode(1) is null && CrashLog.DescribeCrashCode(0xC000013A) is null);
+var crashDir = Path.Combine(Path.GetTempPath(), "poe2-crash-" + Guid.NewGuid().ToString("N"));
+var lines = new List<string>();
+var firstRun = new CrashLog(crashDir);
+firstRun.Start(lines.Add);
+firstRun.Record("The game crashed: test");
+firstRun.CleanExit();
+new CrashLog(crashDir).Start(lines.Add);
+Check("CrashLog reports a recorded crash on the next start", lines.Any(l => l.Contains("The game crashed: test")));
+lines.Clear();
+new CrashLog(crashDir).Start(lines.Add); // the run above never closed cleanly
+Check("CrashLog reports a run that did not close", lines.Any(l => l.Contains("cause was not recorded")));
+Directory.Delete(crashDir, recursive: true);
+
+var timing = new TimingStat();
+timing.Add(4);
+timing.Add(2);
+Check("TimingStat shows last, average and peak", timing.ToString() == "2.00 ms (avg 3.00, max 4.00)", timing.ToString());
+timing.Reset();
+Check("TimingStat reset clears the average and peak", timing.ToString() == "2.00 ms (avg 0.00, max 0.00)  previous max 4.00", timing.ToString());
+timing.Reset();
+Check("TimingStat keeps the previous peak over an empty reset", timing.ToString().EndsWith("previous max 4.00"), timing.ToString());
+Check("TimingStat expires at 999:59:59", !TimingStat.Expired(new TimeSpan(999, 59, 58)) && TimingStat.Expired(TimingStat.Limit)
+    && TimingStat.Elapsed(TimingStat.Limit) == "999:59:59");
+Check("TimingStat formats elapsed time past a day", TimingStat.Elapsed(new TimeSpan(1, 2, 3, 4)) == "26:03:04");
+
 Console.WriteLine("\n=== 7. Write page checks ===");
 {
     // Pages: 0x1000 read/write, 0x2000 read-only, 0x3000 guard, 0x4000 free.
@@ -464,6 +557,76 @@ using (var self = OperatingSystem.IsWindows() ? GameProcess.Attach(System.Diagno
     }
 }
 
+Console.WriteLine("=== Gear change tracking ===");
+{
+    static ServerDataSnapshot Gear(nint weapon) => new(0, 0, new[]
+    {
+        new InventoryInfo((int)InventoryId.Weapon, 0, 2, 4, 0,
+            new[] { new InventoryItemInfo(0, weapon, 0, 0, 1, 4, "", "", 0, 0, 0, null) })
+    });
+    // Addresses 1 and 3 hold the same item, 2 holds another.
+    static string? Print(nint address) => address == 2 ? "wand" : "staff";
+    var gearTracker = new GearTracker();
+    gearTracker.Update(Gear(1), Print);
+    Check("First gear state is silent", gearTracker.Update(Gear(1), Print).Count == 0);
+    gearTracker.Update(Gear(3), Print);
+    Check("Same item at a new address is silent", gearTracker.Update(Gear(3), Print).Count == 0);
+    Check("A single new read is not reported", gearTracker.Update(Gear(2), Print).Count == 0);
+    var gearChanges = gearTracker.Update(Gear(2), Print);
+    Check("A confirmed swap is reported", gearChanges.Count == 1 && gearChanges[0] == new GearChange(InventoryId.Weapon, 3, 2));
+}
+
+Console.WriteLine("=== Update checks ===");
+{
+    var updateDir = Path.Combine(Path.GetTempPath(), "poe2overlay-updates-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(updateDir, "schema"));
+    File.WriteAllText(Path.Combine(updateDir, "schema", "_Core.gql"), "old\r\n");
+    var online = new FakeSources { Body = "old\n", Commit = "a" };
+    var updateLog = new List<string>();
+    var checker = new Poe2Overlay.Core.Updates.UpdateChecker(updateDir, updateLog.Add, online);
+    checker.CheckAsync().GetAwaiter().GetResult();
+    Check("Line endings alone are not an update", !updateLog.Any(l => l.Contains("_Core.gql differs")));
+    online.Body = "new\n";
+    online.Commit = "b";
+    updateLog.Clear();
+    checker.CheckAsync().GetAwaiter().GetResult();
+    Check("A changed source is reported", updateLog.Any(l => l.Contains("_Core.gql differs")));
+    Check("New upstream commits are reported", updateLog.Any(l => l.Contains("new GameOffsets commits")));
+    checker.MarkUpstreamSeen();
+    updateLog.Clear();
+    checker.CheckAsync().GetAwaiter().GetResult();
+    Check("Seen commits are not reported again", !updateLog.Any(l => l.Contains("new GameOffsets commits")));
+    Directory.Delete(updateDir, true);
+}
+
+Console.WriteLine("=== Panel scale ===");
+{
+    Poe2Overlay.Core.Api.HudScale.Reference = new System.Numerics.Vector2(1920, 1080);
+    Check("Reference size is unscaled", Poe2Overlay.Core.Api.HudScale.Ratio(new(1920, 1080)) == System.Numerics.Vector2.One);
+    Check("Half size halves", Poe2Overlay.Core.Api.HudScale.Ratio(new(960, 540)) == new System.Numerics.Vector2(0.5f, 0.5f));
+    Poe2Overlay.Core.Api.HudScale.Reference = default;
+    Check("Unknown reference is unscaled", Poe2Overlay.Core.Api.HudScale.Ratio(new(960, 540)) == System.Numerics.Vector2.One);
+}
+
+Console.WriteLine("=== Plugin gate ===");
+{
+    var gatePath = Path.Combine(Path.GetTempPath(), "poe2overlay-gate-" + Guid.NewGuid().ToString("N"), "verified.txt");
+    static string Print(string offsets) => Poe2Overlay.Core.Updates.PluginGate.Fingerprint(1, 2, offsets, new byte[] { 3 });
+    var first = Print("a\n\"gameVersion\": \"x\"");
+    Check("Stamping keeps the fingerprint", first == Print("a\r\n\"gameVersion\": \"y\""));
+    var newGate = new Poe2Overlay.Core.Updates.PluginGate(true, gatePath, first);
+    Check("Unverified build is locked", !newGate.IsOpen);
+    newGate.MarkVerified();
+    Check("Verification is remembered", new Poe2Overlay.Core.Updates.PluginGate(true, gatePath, first).IsOpen);
+    Check("Changed offsets lock again", !new Poe2Overlay.Core.Updates.PluginGate(true, gatePath, Print("b")).IsOpen);
+    newGate.Use(Print("b"));
+    Check("Reloaded offsets lock the running gate", !newGate.IsOpen);
+    newGate.Use(first);
+    Check("Restored offsets open it again", newGate.IsOpen);
+    Check("Disabled gate is open", new Poe2Overlay.Core.Updates.PluginGate(false, gatePath, Print("b")).IsOpen);
+    Directory.Delete(Path.GetDirectoryName(gatePath)!, true);
+}
+
 Console.WriteLine($"\nRESULTS: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
@@ -499,4 +662,25 @@ sealed class FaultyPlugin : IPlugin, IPluginMetadata
     public void Tick() { TickCalls++; throw new InvalidOperationException("boom"); }
     public void Render(IOverlayCanvas canvas) { throw new InvalidOperationException("render-boom"); }
     public void Shutdown() { }
+}
+
+sealed class RenderFaultPlugin : IPlugin
+{
+    public string Name => "RenderFaultTestPlugin";
+    public void Initialize(PluginContext context) { }
+    public void Tick() { }
+    public void Render(IOverlayCanvas canvas) { throw new InvalidOperationException("render-boom"); }
+    public void Shutdown() { }
+}
+
+sealed class FakeSources : HttpMessageHandler
+{
+    public string Body { get; set; } = "";
+    public string Commit { get; set; } = "";
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.Host == "api.github.com" ? $"[{{\"sha\":\"{Commit}\"}}]" : Body),
+        });
 }

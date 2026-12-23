@@ -123,6 +123,10 @@ public class ExileCore2Demo : BaseSettingsPlugin<ExileCore2DemoSettings>
         const float padY = 6f;
         const float lineGap = 2f;
 
+        var origin = new Vector2(Settings.OffsetFromLeft, Settings.OffsetFromTop);
+        // Before measuring: inside the scope, text sizes are in the same units as the box.
+        using var hud = Graphics.Core.Hud(origin);
+
         float maxWidth = 0f;
         float totalHeight = padY * 2f;
         var sizes = new Vector2[lines.Count];
@@ -133,7 +137,6 @@ public class ExileCore2Demo : BaseSettingsPlugin<ExileCore2DemoSettings>
             totalHeight += sizes[i].Y + (i > 0 ? lineGap : 0f);
         }
 
-        var origin = new Vector2(Settings.OffsetFromLeft, Settings.OffsetFromTop);
         var panel = new RectangleF(origin.X, origin.Y, maxWidth + padX * 2f, totalHeight);
         Graphics.DrawBox(panel, Settings.BackgroundColor);
         Graphics.DrawFrame(panel, Color.FromArgb(140, 200, 200, 210), 1);

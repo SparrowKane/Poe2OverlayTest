@@ -4,9 +4,14 @@
   "KeepGuiOnTop": true,
   "KeepPluginsOnTop": true,
   "AutoReloadPlugins": true,
-  "SelectedTab": "Loot highlighter",
-  "WindowX": 375,
-  "WindowY": 161,
-  "WindowWidth": 1026,
-  "WindowHeight": 610
+  "CloseWithGame": true,
+  "ScalePanels": true,
+  "ScaleMenu": true,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "SelectedTab": "__diagnostics__",
+  "WindowX": 984,
+  "WindowY": 110,
+  "WindowWidth": 844,
+  "WindowHeight": 622
 }

@@ -24,7 +24,8 @@ public sealed record RePoEBaseItem(
     int StackSizeCurrencyTab = 0,
     int ChargesMax = 0,
     int ChargesPerUse = 0,
-    int DurationMs = 0);
+    int DurationMs = 0,
+    IReadOnlyList<string>? SkillsGranted = null);
 
 public sealed record RePoEBuff(
     string Id,
@@ -89,6 +90,15 @@ public static class RePoEData
 
     public static bool TryGetBaseItem(string metadataId, out RePoEBaseItem item) =>
         _baseItems.TryGetValue(metadataId, out item!);
+
+    /// <summary>
+    /// Names of the skills a base item grants by itself (inherent skills, not mods). A skill gem that is not in
+    /// the loaded data is returned as its metadata id. The granted level is not part of this data.
+    /// </summary>
+    public static IReadOnlyList<string> GrantedSkillNames(RePoEBaseItem item) =>
+        item.SkillsGranted is not { Count: > 0 } ids
+            ? Array.Empty<string>()
+            : ids.Select(id => TryGetBaseItem(id, out var gem) && gem.Name.Length > 0 ? gem.Name : id).ToArray();
 
     public static bool TryGetBuff(string buffId, out RePoEBuff buff) =>
         _buffs.TryGetValue(buffId, out buff!);
@@ -213,7 +223,8 @@ public static class RePoEData
                     StackSizeCurrencyTab: stackTab,
                     ChargesMax: chargesMax,
                     ChargesPerUse: chargesPerUse,
-                    DurationMs: durationMs);
+                    DurationMs: durationMs,
+                    SkillsGranted: GetStringArray(el, "skills_granted"));
                 dict[id] = item;
                 if (!string.IsNullOrEmpty(item.Name))
                     byName.TryAdd(item.Name, item);

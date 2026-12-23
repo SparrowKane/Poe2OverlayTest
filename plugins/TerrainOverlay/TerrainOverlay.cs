@@ -27,12 +27,14 @@ public sealed class TerrainOverlayPlugin : BaseSettingsPlugin<TerrainOverlaySett
         var line = new Vector2(20, 420);
         if (terrain is null || player?.Pos is not { } pos)
         {
+            using var waiting = Graphics.Hud(line);
             Graphics.DrawText($"Terrain: {GameController.TerrainStatus}", line, 0xFFFFC800);
             return;
         }
 
         var grid = TerrainData.ToGrid(pos);
         int px = (int)grid.X, py = (int)grid.Y;
+        var hud = Graphics.Hud(line);
         Graphics.DrawText($"Terrain {terrain.Width} x {terrain.Height}   cell {px}, {py}   " +
                           (terrain.IsWalkable(px, py) ? "walkable" : "BLOCKED"), line);
 
@@ -41,6 +43,7 @@ public sealed class TerrainOverlayPlugin : BaseSettingsPlugin<TerrainOverlaySett
         Graphics.DrawText(heights
             ? $"Height here: terrain data {terrain.HeightAt(px, py):0}, game {ground:0}"
             : $"Heights: {terrain.HeightStatus}", line + new Vector2(0, 20));
+        hud.Dispose(); // the dots below come from world positions
         var screen = GameController.ScreenSize;
         int radius = Settings.Radius.Value, step = Settings.Spacing.Value;
         // Start on a multiple of the spacing so the dots stay put while walking.
@@ -51,6 +54,7 @@ public sealed class TerrainOverlayPlugin : BaseSettingsPlugin<TerrainOverlaySett
             if (!(walkable ? Settings.ShowWalkable.Value : Settings.ShowBlocked.Value)) continue;
             if (GameController.WorldToScreen(TerrainData.ToWorld(x, y, heights ? terrain.HeightAt(x, y) : ground)) is not { } p) continue;
             if (p.X < 0 || p.Y < 0 || p.X > screen.X || p.Y > screen.Y) continue;
+            using var scaled = Graphics.At(p);
             Graphics.DrawBox(p.X - 1.5f, p.Y - 1.5f, 3, 3, walkable ? 0xC040E060 : 0xC0FF4040);
         }
     }

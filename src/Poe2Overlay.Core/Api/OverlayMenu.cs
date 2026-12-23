@@ -23,6 +23,21 @@ public sealed class CoreSettings
     [Menu("Auto-reload plugins", "Watch the plugins/ folder and automatically reload plugins when a DLL changes.")]
     public ToggleNode AutoReloadPlugins { get; set; } = new(false);
 
+    [Menu("Close when the game closes", "Also applies when the game crashes. When off, the program stays open until you close its console window.")]
+    public ToggleNode CloseWithGame { get; set; } = new(true);
+
+    [Menu("Scale panels with the game window", "Panels keep the same share of the window as at the reference size.")]
+    public ToggleNode ScalePanels { get; set; } = new(true);
+
+    [Menu("Scale this window with the game window", "Resizes this window and its text along with the game window.")]
+    public ToggleNode ScaleMenu { get; set; } = new(true);
+
+    [Menu("Reference width", "Window width your panel settings were made for. 0 takes the monitor's width.")]
+    public RangeNode<int> ReferenceWidth { get; set; } = new(0, 0, 7680);
+
+    [Menu("Reference height", "Window height your panel settings were made for. 0 takes the monitor's height.")]
+    public RangeNode<int> ReferenceHeight { get; set; } = new(0, 0, 4320);
+
     // Remembered window state. Plain properties are saved but not drawn in the menu.
     public string SelectedTab { get; set; } = ""; // plugin name, or empty for the Settings tab
     public float WindowX { get; set; } = 60;
@@ -86,6 +101,8 @@ public sealed class OverlayDiagnosticsContext
     public Func<string>? StatusText { get; init; }
     public Action? ReloadOffsets { get; init; }
     public Action? ReloadPlugins { get; init; }
+    public Func<string>? CoreTimings { get; init; }
+    public Action? ResetCoreTimings { get; init; }
 }
 
 /// <summary>Draws one ImGui window with a section per plugin that implements <see cref="ISettingsPlugin"/>.</summary>
@@ -134,9 +151,24 @@ public sealed class OverlayMenu
     /// <summary>The saved overlay frame-rate limit; the Host applies it, also while the menu is closed.</summary>
     public int OverlayFps => _core.OverlayFps.Value;
 
+    /// <summary>Called by the Host before plugins draw. A reference size of 0 is filled in from the game's monitor.</summary>
+    public void ApplyPanelScale((int Width, int Height)? monitor, System.Numerics.Vector2 window)
+    {
+        HudScale.NewFrame(window);
+        if (monitor is { } size)
+        {
+            if (_core.ReferenceWidth.Value <= 0) _core.ReferenceWidth.Value = size.Width;
+            if (_core.ReferenceHeight.Value <= 0) _core.ReferenceHeight.Value = size.Height;
+        }
+        HudScale.Enabled = _core.ScalePanels.Value;
+        HudScale.MenuEnabled = _core.ScaleMenu.Value;
+        HudScale.Reference = new System.Numerics.Vector2(_core.ReferenceWidth.Value, _core.ReferenceHeight.Value);
+    }
+
     public bool KeepGuiOnTop => _core.KeepGuiOnTop.Value;
     public bool KeepPluginsOnTop => _core.KeepPluginsOnTop.Value;
     public bool AutoReloadPlugins => _core.AutoReloadPlugins.Value;
+    public bool CloseWithGame => _core.CloseWithGame.Value;
 
     /// <summary>Handles the menu toggle hotkey when the UI itself is not being drawn.</summary>
     public void PollHotkey()
@@ -148,21 +180,43 @@ public sealed class OverlayMenu
         }
     }
 
+    private const float MinMenuScale = 0.5f; // smaller text cannot be read
+    private float _menuScale = 1f;
+    private Vector2 _menuRatio, _menuPosition, _menuSize;
+
     /// <summary>Call once per frame from the overlay's UI thread, after the plugins have drawn.</summary>
     public void Draw()
     {
         PollHotkey();
         if (!_open) return;
 
-        // Once: our saved values win over imgui.ini at start-up; afterwards the user moves the window freely.
-        ImGui.SetNextWindowPos(new Vector2(_core.WindowX, _core.WindowY), ImGuiCond.Once);
-        ImGui.SetNextWindowSize(new Vector2(_core.WindowWidth, _core.WindowHeight), ImGuiCond.Once);
+        var ratio = _core.ScaleMenu.Value ? HudScale.WindowRatio(ImGui.GetIO().DisplaySize) : Vector2.One;
+        _menuScale = Math.Max(MinMenuScale, ratio.Y);
+
+        using var scope = ImGuiScale.Push(_menuScale);
+        DrawWindow(ratio);
+    }
+
+    private void DrawWindow(Vector2 ratio)
+    {
+        // Saved values are in reference pixels. They are applied at start-up and when the scale changes; in between
+        // the user moves and resizes the window freely.
+        var apply = ratio != _menuRatio;
+        _menuRatio = ratio;
+        if (apply)
+        {
+            ImGui.SetNextWindowPos(new Vector2(_core.WindowX, _core.WindowY) * ratio);
+            ImGui.SetNextWindowSize(new Vector2(_core.WindowWidth, _core.WindowHeight) * _menuScale);
+        }
         var open = true;
         if (ImGui.Begin("Poe2Overlay", ref open))
         {
             var position = ImGui.GetWindowPos();
             var size = ImGui.GetWindowSize();
-            (_core.WindowX, _core.WindowY, _core.WindowWidth, _core.WindowHeight) = (position.X, position.Y, size.X, size.Y);
+            // Only what the user changed is saved, so that rounding cannot creep in with each rescale.
+            if (!apply && position != _menuPosition) (_core.WindowX, _core.WindowY) = (position.X / ratio.X, position.Y / ratio.Y);
+            if (!apply && size != _menuSize) (_core.WindowWidth, _core.WindowHeight) = (size.X / _menuScale, size.Y / _menuScale);
+            (_menuPosition, _menuSize) = (position, size);
 
             var settingsPlugins = _plugins().OfType<ISettingsPlugin>().ToList();
             var showDiagnostics = _pluginLoader is not null && string.Equals(_core.SelectedTab, DiagnosticsTabId, StringComparison.Ordinal);
@@ -172,7 +226,7 @@ public sealed class OverlayMenu
                 : settingsPlugins.FirstOrDefault(p => string.Equals(p.Name, _core.SelectedTab, StringComparison.Ordinal));
 
             // Left sidebar: Settings tab, optional Diagnostics tab, separator, search filter, then plugin tabs.
-            if (ImGui.BeginChild("##sidebar", new Vector2(180, 0), ImGuiChildFlags.Borders))
+            if (ImGui.BeginChild("##sidebar", new Vector2(180 * _menuScale, 0), ImGuiChildFlags.Borders))
             {
                 if (ImGui.Selectable("Settings##tab_core", !showDiagnostics && activePlugin is null))
                     _core.SelectedTab = "";
@@ -234,6 +288,7 @@ public sealed class OverlayMenu
                     ImGui.PushID("core");
                     SettingsUi.Draw(_core);
                     ImGui.Spacing();
+                    ImGui.TextDisabled(HudScale.Status);
                     ImGui.TextDisabled($"Overlay is running at {ImGui.GetIO().Framerate:0} FPS");
                     ImGui.PopID();
                 }
@@ -286,6 +341,8 @@ public sealed class OverlayMenu
             if (!string.IsNullOrWhiteSpace(status))
                 ImGui.TextDisabled(status);
         }
+        if (_diagnostics?.CoreTimings is { } timingsFn)
+            ImGui.TextUnformatted(timingsFn());
         if (_diagnostics?.ReloadOffsets is { } reloadFn)
         {
             if (ImGui.SmallButton("Reload offsets"))
@@ -305,7 +362,10 @@ public sealed class OverlayMenu
             ImGui.SameLine();
         }
         if (ImGui.SmallButton("Reset timings"))
+        {
             loader.ResetTimings();
+            _diagnostics?.ResetCoreTimings?.Invoke();
+        }
         ImGui.SameLine();
         var autoReload = _core.AutoReloadPlugins.Value;
         if (ImGui.Checkbox("Auto-reload", ref autoReload))
@@ -330,11 +390,11 @@ public sealed class OverlayMenu
             var flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY;
             if (ImGui.BeginTable("##plugin_diag_table", 6, flags, new Vector2(0, tableHeight)))
             {
-                ImGui.TableSetupColumn("Plugin", ImGuiTableColumnFlags.WidthFixed, 130);
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, 68);
-                ImGui.TableSetupColumn("Tick (ms)", ImGuiTableColumnFlags.WidthFixed, 92);
-                ImGui.TableSetupColumn("Render (ms)", ImGuiTableColumnFlags.WidthFixed, 96);
-                ImGui.TableSetupColumn("Faults", ImGuiTableColumnFlags.WidthFixed, 68);
+                ImGui.TableSetupColumn("Plugin", ImGuiTableColumnFlags.WidthFixed, 130 * _menuScale);
+                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, 68 * _menuScale);
+                ImGui.TableSetupColumn("Tick (ms)", ImGuiTableColumnFlags.WidthFixed, 92 * _menuScale);
+                ImGui.TableSetupColumn("Render (ms)", ImGuiTableColumnFlags.WidthFixed, 96 * _menuScale);
+                ImGui.TableSetupColumn("Faults", ImGuiTableColumnFlags.WidthFixed, 68 * _menuScale);
                 ImGui.TableSetupColumn("Last Error / Actions", ImGuiTableColumnFlags.WidthStretch);
                 ImGui.TableHeadersRow();
 
@@ -405,7 +465,7 @@ public sealed class OverlayMenu
 
             ImGui.TextUnformatted($"Recent Logs ({filtered.Length})");
             ImGui.SameLine();
-            ImGui.SetNextItemWidth(160);
+            ImGui.SetNextItemWidth(160 * _menuScale);
             ImGui.InputTextWithHint("##log_filter", "Filter logs...", ref _logFilter, 64);
             ImGui.SameLine();
             if (ImGui.SmallButton("Copy logs"))

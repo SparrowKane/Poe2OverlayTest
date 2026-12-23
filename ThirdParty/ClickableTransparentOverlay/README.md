@@ -7,3 +7,5 @@ The upstream package exposes ImageSharp types in its texture API. GameHelper bui
 When updating upstream, preserve the changes in Overlay.cs and ImGuiRenderer.cs. File loading requests straight-alpha RGBA8888 data. The in-memory overload expects an SKBitmap with the same layout. Direct3D copies the pixels during upload, so callers can dispose of the bitmap when the call returns.
 
 Verify changes with a full solution build, then check Radar map borders, the icon atlas and PlayerBuffBar WebP icons.
+
+Poe2Overlay change: `Overlay.cs` and `ImGuiRenderer.cs` recreate the Direct3D device after it is lost (graphics driver reset or crash). Preserve this too.

@@ -1,14 +1,13 @@
 using System.Drawing;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using Poe2Overlay.Core.Memory;
 using Poe2Overlay.Core.Plugins;
 
 namespace Poe2Overlay.Host;
 
 public sealed class OverlayWindow : Form, IOverlayCanvas
 {
-    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint processId);
 
@@ -81,10 +80,10 @@ public sealed class OverlayWindow : Form, IOverlayCanvas
 
     private void FollowGameWindow(IntPtr handle)
     {
-        if (handle != IntPtr.Zero && GetWindowRect(handle, out var r))
+        if (GameProcess.GetClientArea(handle) is { } area)
         {
-            Location = new Point(r.L, r.T);
-            Size = new Size(r.R - r.L, r.B - r.T);
+            Location = new Point(area.X, area.Y);
+            Size = new Size(area.Width, area.Height);
         }
     }
 

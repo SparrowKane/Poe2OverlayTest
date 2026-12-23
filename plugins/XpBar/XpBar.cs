@@ -106,6 +106,7 @@ public sealed class XpBarPlugin : BaseSettingsPlugin<XpBarSettings>
     public override void Render()
     {
         var origin = new Vector2(Settings.X.Value, Settings.Y.Value);
+        using var hud = Graphics.Hud(origin);
         var player = GameController.LocalPlayer;
         if (player is null)
         {

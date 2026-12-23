@@ -58,6 +58,7 @@ public sealed class SamplePlugin : BaseSettingsPlugin<SamplePluginSettings>
     {
         float x = Settings.X.Value;
         float y = Settings.Y.Value;
+        using var hud = Graphics.Hud(new(Settings.X.Value, Settings.Y.Value));
 
         var p = GameController.LocalPlayer;
         if (p is null)

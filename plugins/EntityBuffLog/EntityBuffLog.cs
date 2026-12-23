@@ -63,6 +63,7 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
     {
         if (Settings.DumpKey.PressedOnce()) _dumpRequested = true;
         if (!Settings.ShowStatus.Value) return;
+        using var hud = Graphics.Hud(new(Settings.StatusX.Value, Settings.StatusY.Value));
         var text = $"Buff log: {_newThisSession} new" + (_lastNew.Length > 0 ? $" (last: {_lastNew})" : "") + $"   [{Settings.DumpKey.Value}] dump hovered";
         Graphics.DrawText(text, new Vector2(Settings.StatusX.Value, Settings.StatusY.Value), 0xFFB0B0B0);
     }

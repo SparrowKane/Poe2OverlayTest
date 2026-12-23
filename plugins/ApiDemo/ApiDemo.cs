@@ -31,6 +31,7 @@ public sealed class ApiDemoPlugin : BaseSettingsPlugin<ApiDemoSettings>
 
         var p = GameController.LocalPlayer;
         var origin = new Vector2(Settings.X.Value, Settings.Y.Value);
+        using var hud = Graphics.Hud(origin);
         if (p is null || p.LifeMax <= 0)
         {
             Graphics.DrawText($"Waiting: {GameController.Status}", origin, Color.Orange);

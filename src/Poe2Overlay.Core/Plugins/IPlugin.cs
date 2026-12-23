@@ -40,6 +40,9 @@ public interface IOverlayCanvas
     void Rect(float x, float y, float w, float h, uint colorArgb, bool filled = false);
     void Line(float x1, float y1, float x2, float y2, uint colorArgb, float thickness = 1f);
 
+    /// <summary>Text at a multiple of the normal size. A canvas that cannot resize text draws it normally.</summary>
+    void TextScaled(float x, float y, string text, uint colorArgb, float scale) => Text(x, y, text, colorArgb);
+
     /// <summary>
     /// Size of the text as it would be drawn. Default interface member, so plugins built before this existed still load;
     /// the GDI fallback window uses this rough estimate, the ImGui overlay measures for real.

@@ -91,6 +91,7 @@ public sealed class MinionTrackerPlugin : BaseSettingsPlugin<MinionTrackerSettin
         if (Settings.HideWhenEmpty.Value && snap.Total == 0) return;
 
         var origin = new Vector2(Settings.X.Value, Settings.Y.Value);
+        using var hud = Graphics.Hud(origin);
         var lineHeight = 18f;
         var lines = new List<string>(snap.Groups.Count + 1)
         {

@@ -52,6 +52,11 @@
         private volatile CancellationTokenSource cancellationTokenSource;
         private volatile bool overlayIsReady;
         private int fpslimit;
+        private bool deviceLost;
+        private bool restoreFailureReported;
+
+        /// <summary>Receives messages about the graphics device being lost and restored.</summary>
+        public Action<string> DeviceLog;
 
         private Dictionary<string, (IntPtr Handle, uint Width, uint Height)> loadedTexturesPtrs;
 
@@ -529,44 +534,143 @@
             var clearColor = new Color4(0.0f);
             while (!token.IsCancellationRequested)
             {
-                currentTimeSec = stopwatch.ElapsedTicks / (float)Stopwatch.Frequency;
-                stopwatch.Restart();
-                this.window.PumpEvents();
-                Utils.SetOverlayClickable(this.window.Handle, this.inputhandler.Update());
-                this.renderer.Update(currentTimeSec, () => { Render(); });
-                this.deviceContext.OMSetRenderTargets(renderView);
-                this.deviceContext.ClearRenderTargetView(renderView, clearColor);
-                this.renderer.Render();
-                if (VSync)
+                if (this.deviceLost)
                 {
-                    this.swapChain.Present(1, PresentFlags.None); // Present with vsync
+                    this.window.PumpEvents();
+                    Thread.Sleep(500);
+                    this.TryRestoreDevice();
+                    stopwatch.Restart();
+                    continue;
                 }
-                else if (this.FPSLimit > 0)
-                {
-                    this.swapChain.Present(0, PresentFlags.None);
-                    var targetTicks = (long)(Stopwatch.Frequency / (double)this.FPSLimit);
-                    var remainingTicks = targetTicks - stopwatch.ElapsedTicks;
-                    if (remainingTicks > 0)
-                    {
-                        var remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
-                        if (remainingMs > 2.0)
-                        {
-                            Thread.Sleep((int)(remainingMs - 1.5));
-                        }
 
-                        while (stopwatch.ElapsedTicks < targetTicks)
+                try
+                {
+                    currentTimeSec = stopwatch.ElapsedTicks / (float)Stopwatch.Frequency;
+                    stopwatch.Restart();
+                    this.window.PumpEvents();
+                    Utils.SetOverlayClickable(this.window.Handle, this.inputhandler.Update());
+                    this.renderer.Update(currentTimeSec, () => { Render(); });
+                    if (this.deviceLost) continue; // resizing failed during this frame
+                    this.deviceContext.OMSetRenderTargets(renderView);
+                    this.deviceContext.ClearRenderTargetView(renderView, clearColor);
+                    this.renderer.Render();
+                    if (VSync)
+                    {
+                        this.swapChain.Present(1, PresentFlags.None); // Present with vsync
+                    }
+                    else if (this.FPSLimit > 0)
+                    {
+                        this.swapChain.Present(0, PresentFlags.None);
+                        var targetTicks = (long)(Stopwatch.Frequency / (double)this.FPSLimit);
+                        var remainingTicks = targetTicks - stopwatch.ElapsedTicks;
+                        if (remainingTicks > 0)
                         {
-                            Thread.SpinWait(10);
+                            var remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
+                            if (remainingMs > 2.0)
+                            {
+                                Thread.Sleep((int)(remainingMs - 1.5));
+                            }
+
+                            while (stopwatch.ElapsedTicks < targetTicks)
+                            {
+                                Thread.SpinWait(10);
+                            }
                         }
                     }
-                }
-                else
-                {
-                    this.swapChain.Present(0, PresentFlags.None); // Present without vsync
-                }
+                    else
+                    {
+                        this.swapChain.Present(0, PresentFlags.None); // Present without vsync
+                    }
 
-                this.ReplaceFontIfRequired();
+                    var removed = this.device.DeviceRemovedReason;
+                    if (removed.Failure)
+                    {
+                        this.MarkDeviceLost($"reason 0x{removed.Code:X8}");
+                        continue;
+                    }
+
+                    this.ReplaceFontIfRequired();
+                }
+                catch (Exception ex) when (this.device.DeviceRemovedReason.Failure)
+                {
+                    this.MarkDeviceLost($"reason 0x{this.device.DeviceRemovedReason.Code:X8}, {ex.GetType().Name}");
+                }
             }
+        }
+
+        private void MarkDeviceLost(string detail)
+        {
+            if (this.deviceLost) return;
+            this.deviceLost = true;
+            this.restoreFailureReported = false;
+            this.DeviceLog?.Invoke($"the graphics device was lost (driver reset or crash; {detail}). Trying to restore it.");
+        }
+
+        private void TryRestoreDevice()
+        {
+            try
+            {
+                this.ReleaseDeviceResources();
+                var result = D3D11.D3D11CreateDevice(
+                    null,
+                    DriverType.Hardware,
+                    DeviceCreationFlags.None,
+                    new[] { FeatureLevel.Level_10_0 },
+                    out this.device,
+                    out this.deviceContext);
+                result.CheckError();
+                this.renderer.SetDevice(this.device, this.deviceContext);
+                var size = this.window.Dimensions.Size;
+                this.CreateSwapChain(size.Width, size.Height);
+                this.renderer.Resize(size.Width, size.Height);
+                this.deviceLost = false;
+                this.DeviceLog?.Invoke("the graphics device was restored.");
+            }
+            catch (Exception ex)
+            {
+                if (this.restoreFailureReported) return;
+                this.restoreFailureReported = true;
+                this.DeviceLog?.Invoke($"the graphics device is not available yet ({ex.Message}); still trying.");
+            }
+        }
+
+        private void ReleaseDeviceResources()
+        {
+            this.renderView?.Dispose();
+            this.renderView = null;
+            this.backBuffer?.Dispose();
+            this.backBuffer = null;
+            this.swapChain?.Release();
+            this.swapChain = null;
+            this.loadedTexturesPtrs.Clear(); // the textures belonged to the old device; they are loaded again on request
+            this.renderer.ReleaseDeviceObjects();
+            this.deviceContext?.Release();
+            this.deviceContext = null;
+            this.device?.Release();
+            this.device = null;
+        }
+
+        private void CreateSwapChain(int width, int height)
+        {
+            using var dxgiDevice = this.device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDevice.GetParent<IDXGIAdapter>();
+            using var dxgiFactory = adapter.GetParent<IDXGIFactory>();
+            var swapchainDesc = new SwapChainDescription()
+            {
+                BufferCount = 1,
+                BufferDescription = new ModeDescription(width, height, this.format),
+                Windowed = true,
+                OutputWindow = this.window.Handle,
+                SampleDescription = new SampleDescription(1, 0),
+                SwapEffect = SwapEffect.Discard,
+                BufferUsage = Usage.RenderTargetOutput,
+            };
+
+            this.swapChain = dxgiFactory.CreateSwapChain(this.device, swapchainDesc);
+            dxgiFactory.MakeWindowAssociation(this.window.Handle, WindowAssociationFlags.IgnoreAll);
+
+            this.backBuffer = this.swapChain.GetBuffer<ID3D11Texture2D>(0);
+            this.renderView = this.device.CreateRenderTargetView(backBuffer);
         }
 
         private void ReplaceFontIfRequired()
@@ -580,40 +684,33 @@
             }
         }
 
+        // Runs inside the window procedure, where an exception would end the program.
         private void OnResize(int width, int height)
         {
-            if (renderView == null)//first show
+            if (this.deviceLost) return;
+            try
             {
-                using var dxgiFactory = device.QueryInterface<IDXGIDevice>().GetParent<IDXGIAdapter>().GetParent<IDXGIFactory>();
-                var swapchainDesc = new SwapChainDescription()
+                if (renderView == null)//first show
                 {
-                    BufferCount = 1,
-                    BufferDescription = new ModeDescription(width, height, this.format),
-                    Windowed = true,
-                    OutputWindow = this.window.Handle,
-                    SampleDescription = new SampleDescription(1, 0),
-                    SwapEffect = SwapEffect.Discard,
-                    BufferUsage = Usage.RenderTargetOutput,
-                };
+                    this.CreateSwapChain(width, height);
+                }
+                else
+                {
+                    this.renderView.Dispose();
+                    this.backBuffer.Dispose();
 
-                this.swapChain = dxgiFactory.CreateSwapChain(this.device, swapchainDesc);
-                dxgiFactory.MakeWindowAssociation(this.window.Handle, WindowAssociationFlags.IgnoreAll);
+                    this.swapChain.ResizeBuffers(1, width, height, this.format, SwapChainFlags.None);
 
-                this.backBuffer = this.swapChain.GetBuffer<ID3D11Texture2D>(0);
-                this.renderView = this.device.CreateRenderTargetView(backBuffer);
+                    backBuffer = this.swapChain.GetBuffer<ID3D11Texture2D1>(0);
+                    renderView = this.device.CreateRenderTargetView(backBuffer);
+                }
+
+                this.renderer.Resize(width, height);
             }
-            else
+            catch (Exception ex)
             {
-                this.renderView.Dispose();
-                this.backBuffer.Dispose();
-
-                this.swapChain.ResizeBuffers(1, width, height, this.format, SwapChainFlags.None);
-
-                backBuffer = this.swapChain.GetBuffer<ID3D11Texture2D1>(0);
-                renderView = this.device.CreateRenderTargetView(backBuffer);
+                this.MarkDeviceLost($"resizing failed: {ex.Message}");
             }
-
-            this.renderer.Resize(width, height);
         }
 
         private async Task InitializeResources()

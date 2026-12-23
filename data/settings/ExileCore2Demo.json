@@ -1,5 +1,5 @@
 {
-  "Enable": false,
+  "Enable": true,
   "PanelVisible": true,
   "TogglePanelKey": "None",
   "ShowMonsterCount": true,

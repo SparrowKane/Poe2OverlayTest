@@ -80,6 +80,8 @@ public sealed class Entity
     private static readonly ConditionalWeakTable<CoreEntity, Entity> Wrappers = new();
     private readonly ConcurrentDictionary<Type, EntityComponent?> _components = new();
 
+    private int _componentsVersion;
+
     private Entity(CoreEntity core) => Core = core;
 
     internal static Entity From(CoreEntity core) => Wrappers.GetValue(core, static c => new Entity(c));
@@ -102,10 +104,22 @@ public sealed class Entity
     public Vector3 BoundsCenterPosNum => Core.PosNum;
     public Vector2 GridPosNum => Core.GridPosNum;
 
+    // ExileCore2's names (the Num ones above are from ExileCore for PoE1).
+    public Vector3 Pos => Core.PosNum;
+    public Vector3 BoundsCenterPos => Core.PosNum;
+    public Vector2 GridPos => Core.GridPosNum;
+
     public bool HasComponent<T>() where T : EntityComponent, new() => GetComponent<T>() is not null;
 
     public T? GetComponent<T>() where T : EntityComponent, new()
     {
+        var version = Core.ComponentsVersion;
+        if (version != _componentsVersion)
+        {
+            _components.Clear();
+            _componentsVersion = version;
+        }
+
         var found = _components.GetOrAdd(typeof(T), _ =>
         {
             var component = new T();

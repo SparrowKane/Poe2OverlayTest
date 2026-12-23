@@ -369,19 +369,7 @@ public sealed class Base : EntityComponent
         }
     }
 
-    public string MetadataId
-    {
-        get
-        {
-            var row = Memory.ReadPointer(Address + OffsetOf<BaseOffsets>(nameof(BaseOffsets.BaseItemTypesRowPtr)));
-            if (row == 0) return string.Empty;
-            var text = Memory.ReadPointer(row);
-            if (text == 0) return string.Empty;
-            // Encoding of this id has not been verified: try UTF-16 first, then UTF-8.
-            var id = Memory.ReadUtf16(text);
-            return id.Length > 0 ? id : Memory.ReadUtf8(text);
-        }
-    }
+    public string MetadataId => BaseItemType?.Id ?? Owner?.Path ?? string.Empty;
 
     /// <summary>Typed <c>BaseItemTypes.dat</c> (schema v7) row metadata, or null if the row pointer cannot be validated.</summary>
     public BaseItemTypeInfo? BaseItemType
@@ -415,7 +403,6 @@ public sealed class Base : EntityComponent
         {
             var id = MetadataId;
             if (id.Length > 0 && RePoEData.TryGetBaseItem(id, out var byId)) return byId;
-            if (Owner?.Path is { Length: > 0 } path && RePoEData.TryGetBaseItem(path, out var byPath)) return byPath;
             var name = Name;
             if (name.Length > 0 && RePoEData.TryFindBaseItemByName(name, out var byName)) return byName;
             return null;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -29,20 +30,41 @@ public static class SettingsStore
     public static SubmenuAttribute? GetSubmenuAttribute(PropertyInfo property) =>
         property.GetCustomAttribute<SubmenuAttribute>() ?? property.PropertyType.GetCustomAttribute<SubmenuAttribute>();
 
-    // Save runs from the UI thread (menu closed) and the tick thread (autosave), so file access is serialised.
-    private static readonly object FileGate = new();
+    // Files are written by one background thread, so a slow disk never holds up the tick or UI thread.
+    private sealed record Pending(string Path, string Json, Action<string>? Log);
+    private static readonly object FileGate = new();  // held while a file is read or written
+    private static readonly object QueueGate = new(); // guards the fields below; never held during file access
+    private static readonly Dictionary<string, Pending> Queue = new();  // path -> newest save not yet started
     private static readonly Dictionary<string, string> Written = new(); // path -> JSON last written
-    private static readonly HashSet<string> FailedSaves = new();       // report a failing path once, not on every autosave
+    private static readonly HashSet<string> FailedSaves = new();        // report a failing path once, not on every autosave
+    private static readonly HashSet<string> Blocked = new();            // could not be read: must not be overwritten
+    private static Pending? _writing;
+    private static Thread? _writer;
+
+    /// <summary>
+    /// Called on the writer thread after a file was written: file name, time in milliseconds, and which top-level
+    /// settings differ from the previous contents.
+    /// </summary>
+    public static Action<string, double, string>? Saved { get; set; }
 
     /// <summary>
     /// Loads the file, or its .bak copy (the previous save) when the file is damaged. A damaged file is kept as
-    /// .corrupt so that saving afterwards cannot destroy it.
+    /// .corrupt so that saving afterwards cannot destroy it. A file that is locked or cannot be opened is not damaged:
+    /// defaults are returned and the file is not saved over until a later load reads it.
     /// </summary>
     public static T Load<T>(string path, Action<string>? log = null) where T : new()
     {
+        Flush(); // a save of this file may still be waiting
         lock (FileGate)
         {
+            lock (QueueGate) Blocked.Remove(path);
             if (!File.Exists(path)) return new T();
+            if (!CanOpen(path, out var problem))
+            {
+                lock (QueueGate) Blocked.Add(path);
+                log?.Invoke($"[settings] {Path.GetFileName(path)} cannot be opened ({problem}); using defaults and leaving the file as it is.");
+                return new T();
+            }
             if (TryRead(path, path, out T settings, log)) return settings;
 
             try { File.Copy(path, path + ".corrupt", overwrite: true); } catch { /* best effort */ }
@@ -58,6 +80,26 @@ public static class SettingsStore
             log?.Invoke($"[settings] using defaults for {Path.GetFileName(path)}.");
             return new T();
         }
+    }
+
+    // Another program (an editor, antivirus, backup) can hold a file for a moment, so a few tries are made.
+    private static bool CanOpen(string path, out string problem)
+    {
+        problem = "";
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using var stream = File.OpenRead(path);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                problem = ex.Message;
+                Thread.Sleep(100);
+            }
+        }
+        return false;
     }
 
     private static bool TryRead<T>(string file, string path, out T settings, Action<string>? log) where T : new()
@@ -79,18 +121,84 @@ public static class SettingsStore
     }
 
     /// <summary>
-    /// Writes the settings if they differ from what was last written, so it is cheap to call often. The data goes to
-    /// a temporary file, is flushed to disk and then swapped in, keeping the previous version as .bak.
+    /// Queues the settings for writing if they differ from what was last written, so it is cheap to call often.
+    /// Only the conversion to JSON happens on the calling thread. Call <see cref="Flush"/> to wait for the file.
     /// </summary>
     public static void Save(object settings, string path, Action<string>? log = null)
     {
+        string json;
+        try { json = JsonSerializer.Serialize(WriteObject(settings), Options); }
+        catch (Exception ex) { ReportFailure(path, ex, log); return; }
+
+        lock (QueueGate)
+        {
+            if (Blocked.Contains(path)) return;
+            var queued = Queue.TryGetValue(path, out var next) ? next.Json : _writing?.Path == path ? _writing.Json : null;
+            if (queued == json) return;
+            if (queued is null && Written.TryGetValue(path, out var last) && last == json && File.Exists(path)) return;
+
+            Queue[path] = new Pending(path, json, log);
+            if (_writer is null)
+            {
+                _writer = new Thread(WriteLoop) { IsBackground = true, Name = "Settings writer" };
+                _writer.Start();
+            }
+            Monitor.PulseAll(QueueGate);
+        }
+    }
+
+    /// <summary>Waits until every queued save has been written (or has failed). False when the time ran out.</summary>
+    public static bool Flush(int timeoutMs = Timeout.Infinite)
+    {
+        var deadline = timeoutMs == Timeout.Infinite ? long.MaxValue : Environment.TickCount64 + timeoutMs;
+        lock (QueueGate)
+        {
+            while (Queue.Count > 0 || _writing is not null)
+            {
+                var left = deadline - Environment.TickCount64;
+                if (left <= 0) return false;
+                Monitor.Wait(QueueGate, (int)Math.Min(left, 1000));
+            }
+            return true;
+        }
+    }
+
+    private static void WriteLoop()
+    {
+        while (true)
+        {
+            Pending item;
+            lock (QueueGate)
+            {
+                while (Queue.Count == 0) Monitor.Wait(QueueGate);
+                item = Queue.Values.First();
+                Queue.Remove(item.Path);
+                _writing = item;
+            }
+            try { Write(item); }
+            catch (Exception ex) { ReportFailure(item.Path, ex, item.Log); }
+            finally
+            {
+                lock (QueueGate) { _writing = null; Monitor.PulseAll(QueueGate); }
+            }
+        }
+    }
+
+    // The data goes to a temporary file, is flushed to disk and then swapped in, keeping the previous version as .bak.
+    private static void Write(Pending item)
+    {
+        var (path, json, _) = item;
+        var start = Stopwatch.GetTimestamp();
+        string? previous = null;
         lock (FileGate)
         {
-            try
+            if (File.Exists(path))
             {
-                var json = JsonSerializer.Serialize(WriteObject(settings), Options);
-                if (Written.TryGetValue(path, out var last) && last == json && File.Exists(path)) return;
-
+                lock (QueueGate) Written.TryGetValue(path, out previous);
+                previous ??= File.ReadAllText(path);
+            }
+            if (previous != json)
+            {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var temp = path + ".tmp";
                 using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write))
@@ -100,14 +208,43 @@ public static class SettingsStore
                 }
                 if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
                 else File.Move(temp, path);
+            }
+        }
+        lock (QueueGate)
+        {
+            Written[path] = json;
+            FailedSaves.Remove(path);
+        }
+        if (previous != json)
+            Saved?.Invoke(Path.GetFileName(path), Stopwatch.GetElapsedTime(start).TotalMilliseconds, Changes(previous, json));
+    }
 
-                Written[path] = json;
-                FailedSaves.Remove(path);
-            }
-            catch (Exception ex)
+    private static void ReportFailure(string path, Exception ex, Action<string>? log)
+    {
+        bool first;
+        lock (QueueGate) first = FailedSaves.Add(path);
+        if (first) log?.Invoke($"[settings] could not save {path} ({ex.Message})");
+    }
+
+    // Names only, never values.
+    private static string Changes(string? before, string after)
+    {
+        if (before is null) return "new file";
+        try
+        {
+            static Dictionary<string, string> Values(string json)
             {
-                if (FailedSaves.Add(path)) log?.Invoke($"[settings] could not save {path} ({ex.Message})");
+                using var doc = JsonDocument.Parse(json);
+                return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetRawText());
             }
+            var old = Values(before);
+            var now = Values(after);
+            var names = old.Keys.Union(now.Keys).Where(k => old.GetValueOrDefault(k) != now.GetValueOrDefault(k)).ToList();
+            return names.Count > 0 ? "changed: " + string.Join(", ", names) : "formatting only";
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return "previous file unreadable";
         }
     }
 

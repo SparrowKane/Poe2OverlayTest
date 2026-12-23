@@ -100,6 +100,7 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
             if (GameController.WorldToScreen(monster.PosNum) is not { } p) continue;
             if (p.X < 0 || p.Y < 0 || p.X > screen.X || p.Y > screen.Y) continue;
 
+            using var scaled = Graphics.At(p);
             var colour = ColourFor(rarity);
             var bar = new RectangleF(p.X - width / 2, p.Y - 8, width, 5);
             Graphics.DrawBox(bar, Color.FromArgb(200, 20, 20, 20));

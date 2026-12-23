@@ -39,8 +39,15 @@ public sealed class Entity
         var same = old.Count == snapshot.Components.Count &&
                    old.All(c => snapshot.Components.TryGetValue(c.Key, out var a) && a == c.Value);
         _snapshot = snapshot;
-        if (!same) _components.Clear();
+        if (same) return;
+        _components.Clear();
+        Interlocked.Increment(ref _componentsVersion);
     }
+
+    private int _componentsVersion;
+
+    /// <summary>Goes up when the entity's components change, so that wrappers caching them know to look again.</summary>
+    public int ComponentsVersion => Volatile.Read(ref _componentsVersion);
     public nint Address => Snapshot.Address;
     public uint Id => Snapshot.Id;
     public string Path => Snapshot.Path;

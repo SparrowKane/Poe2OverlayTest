@@ -139,6 +139,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
     private void DrawStatus(IngameStateSnapshot? ingame, IReadOnlyList<EntitySnapshot> entities)
     {
         var origin = new Vector2(Settings.StatusX.Value, Settings.StatusY.Value);
+        using var hud = Graphics.Hud(origin);
         if (ingame is null)
         {
             Graphics.DrawText($"Entity overlay: waiting ({GameController.Status})", origin, Color.Orange);
@@ -159,6 +160,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
     {
         var origin = new Vector2(Settings.StatusX.Value, Settings.StatusY.Value + 40);
         var y = 0f;
+        using var hud = Graphics.Hud(origin);
         foreach (var line in BuildDiagnostics(ingame, includeEntities: false))
         {
             Graphics.DrawText(line, origin + new Vector2(0, y), Color.FromArgb(255, 150, 220, 255));
@@ -174,7 +176,8 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
             var rect = RectFor(element, ingame.ScreenSize);
             if (rect.Width <= 1 || rect.Height <= 1) continue;
             var colour = element.IsVisible ? Settings.UiColor.Value : Settings.HiddenUiColor.Value;
-            Graphics.DrawFrame(rect.ToRectangleF(), colour);
+            Graphics.DrawFrame(rect.ToRectangleF(), colour); // the game's own size
+            using var scaled = Graphics.At(new Vector2(rect.X, rect.Y));
             Graphics.DrawText(element.IsVisible ? name : name + " (hidden)", new Vector2(rect.X + 3, rect.Y + 2), colour);
         }
     }
@@ -212,6 +215,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
         for (var i = 0; i < count; i++)
         {
             var label = _labels[i];
+            using var scaled = Graphics.At(label.Screen);
             if (Settings.ShowMarkers.Value)
                 Graphics.DrawBox(label.Screen.X - 2, label.Screen.Y - 2, 4, 4, Settings.MarkerColor.Argb);
             if (Settings.ShowLabels.Value)
@@ -223,6 +227,7 @@ public sealed class EntityOverlayPlugin : BaseSettingsPlugin<EntityOverlaySettin
     {
         var hovered = GameController.HoveredEntity;
         if (hovered is null || Project(ingame, hovered) is not { } point) return;
+        using var scaled = Graphics.At(point);
         Graphics.DrawFrame(point.X - 14, point.Y - 14, 28, 28, Settings.HoverColor.Argb, 2);
         Graphics.DrawText(FormatLabel(hovered, includeId: Settings.ShowIds.Value), new Vector2(point.X + 18, point.Y - 8), Settings.HoverColor.Value);
     }

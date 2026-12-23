@@ -59,6 +59,9 @@ public sealed class MemoryReader
     /// <summary>A raw block of any size, or null if it cannot all be read.</summary>
     public byte[]? ReadBytes(nint address, int length) => length > 0 ? _game.ReadBytes(address, length) : null;
 
+    /// <summary>Fills the whole buffer from memory in one call; false if any of it cannot be read.</summary>
+    public bool TryReadInto(nint address, Span<byte> destination) => _game.TryRead(address, destination);
+
     public nint ReadPointer(nint address) => (nint)Read<long>(address);
 
     /// <summary>Follow a pointer chain: base -> [base+o1] -> [..+o2] ... Returns 0 if any link is null.</summary>
@@ -92,8 +95,7 @@ public sealed class MemoryReader
     /// </summary>
     public T[] ReadStdVector<T>(nint vectorAddress, int maxCount = 1_000_000) where T : unmanaged
     {
-        var begin = ReadPointer(vectorAddress);
-        var end = ReadPointer(vectorAddress + 8);
+        var (begin, end) = Read<PointerPair>(vectorAddress);
         var size = Unsafe.SizeOf<T>();
         if (begin == 0 || end <= begin) return Array.Empty<T>();
         var count = (long)(end - begin) / size;
@@ -132,13 +134,24 @@ public sealed class MemoryReader
     /// </summary>
     public string ReadStdWString(nint address, int maxChars = 512)
     {
-        var length = Read<int>(address + 0x10);
-        var capacity = Read<int>(address + 0x18);
+        var header = Read<WStringHeader>(address); // one call for the pointer, length and capacity
+        var length = header.Length;
+        var capacity = header.Capacity;
         if (length <= 0 || length > maxChars || capacity <= 0 || capacity > maxChars * 4) return string.Empty;
 
-        var textAddress = capacity <= 8 ? address : ReadPointer(address);
+        var textAddress = capacity <= 8 ? address : (nint)header.Pointer;
         var bytes = _game.ReadBytes(textAddress, length * 2);
         return bytes is null ? string.Empty : Encoding.Unicode.GetString(bytes);
+    }
+
+    private readonly record struct PointerPair(nint Begin, nint End);
+
+    [StructLayout(LayoutKind.Explicit, Size = 0x20)]
+    private struct WStringHeader
+    {
+        [FieldOffset(0x00)] public long Pointer;
+        [FieldOffset(0x10)] public int Length;
+        [FieldOffset(0x18)] public int Capacity;
     }
 
     public string ReadUtf8(nint address, int maxBytes = 256)

@@ -25,17 +25,42 @@ public sealed class MapOverlayPlugin : BaseSettingsPlugin<MapOverlaySettings>
 
     private readonly record struct Point(Vector2 Grid, float Height);
     private sealed record Walls(TerrainData Terrain, List<(Point A, Point B)> Lines);
-    private volatile Walls? _walls;
+    private volatile Walls? _walls;      // what Render draws
+    private Walls? _built;               // last finished build, kept across loads (tick thread only)
+    private Task<Walls>? _building;      // tick thread only
 
-    // Building the wall list scans the whole grid, so it happens once per area on the tick thread.
+    // Building the wall list scans the whole grid, so it runs in the background, and terrain that was only read
+    // again (a teleport within a zone) reuses the last build.
     public override void Tick()
     {
         var terrain = GameController.Terrain;
-        if (terrain is null) _walls = null;
-        else if (!ReferenceEquals(_walls?.Terrain, terrain))
-            // Short runs, so that lines follow slopes.
-            _walls = new Walls(terrain, terrain.BuildWalls(8).Select(w => (At(terrain, w.A), At(terrain, w.B))).ToList());
+        if (_building is { IsCompleted: true } finished)
+        {
+            _building = null;
+            _built = finished.GetAwaiter().GetResult(); // a failed build counts as a plugin fault
+        }
+
+        if (terrain is null) { _walls = null; return; }
+        if (ReferenceEquals(_walls?.Terrain, terrain)) return;
+
+        if (_built is not null && SameGround(_built.Terrain, terrain))
+        {
+            _walls = _built = _built with { Terrain = terrain };
+            return;
+        }
+
+        _walls = null; // the old area's walls must not be drawn while the new ones are built
+        _building ??= Task.Run(() => Build(terrain));
     }
+
+    private static bool SameGround(TerrainData a, TerrainData b) =>
+        ReferenceEquals(a, b) ||
+        a.BytesPerRow == b.BytesPerRow && (a.Heights is null) == (b.Heights is null) &&
+        a.GridWalkableData.AsSpan().SequenceEqual(b.GridWalkableData);
+
+    // Short runs, so that lines follow slopes.
+    private static Walls Build(TerrainData terrain) =>
+        new(terrain, terrain.BuildWalls(8).Select(w => (At(terrain, w.A), At(terrain, w.B))).ToList());
 
     // The height of a walkable cell touching this corner (blocked cells can sit at cliff height).
     private static Point At(TerrainData t, Vector2 corner)
@@ -59,10 +84,11 @@ public sealed class MapOverlayPlugin : BaseSettingsPlugin<MapOverlaySettings>
         var hasHeights = walls.Terrain.Heights is not null;
         var playerHeight = GameController.Player?.GroundPos?.Z ?? 0;
         var scale = map.CellScale(Settings.Scale.Value);
-        var center = map.Center + new Vector2(Settings.OffsetX.Value, Settings.OffsetY.Value);
         var screen = GameController.ScreenSize;
+        var size = HudScale.Ratio(screen).Y; // pixel settings are made for the reference window size
+        var center = map.Center + new Vector2(Settings.OffsetX.Value, Settings.OffsetY.Value) * size;
         var color = Settings.WallColor.Value;
-        var thickness = Settings.Thickness.Value;
+        var thickness = Settings.Thickness.Value * size;
         Vector2 ToScreen(Vector2 grid, float height) =>
             center + LargeMapView.Project(grid - player, scale, hasHeights ? height - playerHeight : 0);
         bool OnScreen(Vector2 p) => p.X >= 0 && p.Y >= 0 && p.X <= screen.X && p.Y <= screen.Y;
@@ -86,7 +112,9 @@ public sealed class MapOverlayPlugin : BaseSettingsPlugin<MapOverlaySettings>
                 Rarity.Unique => 0xFFFF8C28u,
                 _ => 0xFFFF4040u,
             };
-            if (OnScreen(p)) Graphics.DrawBox(p.X - 2, p.Y - 2, 5, 5, dot);
+            if (!OnScreen(p)) continue;
+            using var scaled = Graphics.At(p);
+            Graphics.DrawBox(p.X - 2, p.Y - 2, 5, 5, dot);
         }
     }
 }

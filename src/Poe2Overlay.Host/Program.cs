@@ -1,10 +1,12 @@
 using System.Globalization;
 using Poe2Overlay.Core.Api;
+using Poe2Overlay.Core.Diagnostics;
 using Poe2Overlay.Core.Entities;
 using Poe2Overlay.Core.Game;
 using Poe2Overlay.Core.Memory;
 using Poe2Overlay.Core.Offsets;
 using Poe2Overlay.Core.Plugins;
+using Poe2Overlay.Core.Updates;
 using Poe2Overlay.Host;
 
 var logBuffer = new LogBuffer(200);
@@ -34,6 +36,7 @@ while ((game = GameProcess.Attach(offsets.ProcessNames)) is null)
     Thread.Sleep(1000);
 }
 LogLine($"Attached to {game.Process.ProcessName}. Base 0x{game.BaseAddress:X}, size 0x{game.ModuleSize:X}");
+var gamePatched = false;
 CheckGameBuild();
 
 var memory = new MemoryReader(game);
@@ -58,8 +61,12 @@ reader.EnsureResolved();
 
 var tracker = new PlayerTracker(reader, LogLine);
 var controller = new GameController(memory, offsets, reader, tracker, dataDirectory, LogLine);
+controller.GearChanged += c => LogLine($"[gear] {c.Slot}: 0x{c.OldItem:X} -> 0x{c.NewItem:X}");
+controller.WeaponSetChanged += set => LogLine($"[gear] weapon set {set}");
 Poe2Overlay.Core.Entities.Components.StatNames.TryLoad(Path.Combine(dataDirectory, "stat_names.json"), LogLine);
 RePoEData.LoadFromDirectory(Path.Combine(dataDirectory, "repoe"), LogLine);
+var updates = args.Contains("--no-update-check") ? null : new UpdateChecker(dataDirectory, LogLine);
+if (updates is not null) _ = Task.Run(updates.CheckAsync);
 var ctx = new PluginContext
 {
     Memory = memory,
@@ -73,23 +80,73 @@ var ctx = new PluginContext
 
 var pluginsDir = Path.Combine(baseDir, "plugins");
 var loader = new PluginLoader();
-loader.LoadFromCollectible(pluginsDir, ctx);
+// Temporary slow-work log in data/performance.log. Set to false to turn it off.
+const bool LogSpikes = true;
+var spikes = LogSpikes ? new SpikeLog(Path.Combine(dataDirectory, "performance.log")) : null;
+if (spikes is not null)
+{
+    controller.AreaChanged += _ => spikes.NoteAreaChange();
+    controller.Timed = (name, ms, gc) => spikes.Report($"core: {name}", ms, SpikeLog.TickLimitMs, gc, name switch
+    {
+        "Entities" => $"reading the entity list ({controller.EntityCount} entities)",
+        "Slow reads" => controller.SlowReadDetail,
+        _ => "camera and UI reads",
+    });
+    loader.Timed = (plugin, phase, ms, gc) => spikes.Report($"plugin: {plugin} {phase}", ms,
+        phase == "Render" ? SpikeLog.DrawLimitMs : SpikeLog.TickLimitMs, gc,
+        phase == "Render" ? "the plugin's drawing code" : "the plugin's update code, including game reads it makes");
+    controller.TerrainRead = ms =>
+        spikes.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"terrain: read in {ms:0} ms (in the background)"));
+    controller.BackgroundGearRead = (read, compare) =>
+    {
+        if (read + compare >= SpikeLog.TickLimitMs)
+            spikes.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"gear: inventories read in {read:0} ms, compared in {compare:0} ms (in the background)"));
+    };
+    SettingsStore.Saved = (file, ms, changes) =>
+        spikes.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"settings: wrote {file} in {ms:0} ms ({changes})"));
+}
+// Plugins stay unloaded until 'verify' passes on this build. Set to false to remove the gate.
+const bool RequireVerifiedBuild = true;
+var gate = new PluginGate(RequireVerifiedBuild && !args.Contains("--no-plugin-gate"),
+    Path.Combine(dataDirectory, "verified-build.txt"), BuildFingerprint());
+spikes?.NotePluginsLoaded();
+if (gate.IsOpen) loader.LoadFromCollectible(pluginsDir, ctx);
+else LogLine("[gate] plugins are not loaded: this game build and these offsets have not passed 'verify' yet.");
 OverlayMenu menu = null!;
+void RenderPlugins(IOverlayCanvas canvas)
+{
+    menu.ApplyPanelScale(GameProcess.GetMonitorSize(game!.GetWindowHandle()), canvas.ScreenSize);
+    // Also scales any ImGui windows and text that plugins create themselves.
+    using var scope = canvas.SupportsImGui ? ImGuiScale.Push(HudScale.Ratio(canvas.ScreenSize).Y) : null;
+    loader.Render(canvas);
+}
 void ReloadPluginsCommand()
 {
+    if (!game!.IsAlive) { LogLine("[plugin] the game is closed; plugins stay unloaded."); return; }
+    if (!gate.IsOpen) { LogLine("[gate] plugins stay unloaded until 'verify' passes."); return; }
     LogLine("[plugin] reloading plugins...");
-    loader.ReloadCollectible(pluginsDir, ctx, beforeUnload: () => menu?.SaveAll());
+    spikes?.NotePluginsLoaded();
+    loader.ReloadCollectible(pluginsDir, ctx, beforeUnload: () => menu?.SaveAll(), afterUnload: controller.ResetRequests);
     LogLine($"[plugin] reload complete ({loader.Plugins.Count} plugins loaded).");
 }
+controller.TimingsExpired = loader.ResetTimings;
 var diagContext = new OverlayDiagnosticsContext
 {
     Logs = logBuffer,
-    StatusText = () => $"Offsets: {offsets.GameVersion}  |  Game: {reader.Status}",
+    StatusText = () => $"Offsets: {offsets.GameVersion}  |  Game: {reader.Status}"
+        + (gamePatched ? "  |  Game patched: check verify" : "")
+        + (gate.IsOpen ? "" : "  |  Plugins locked until 'verify' passes")
+        + (updates?.PendingCount > 0 ? "  |  Updates: type 'updates'" : ""),
     ReloadOffsets = ReloadOffsetsCommand,
     ReloadPlugins = ReloadPluginsCommand,
+    CoreTimings = () => controller.TimingSummary,
+    ResetCoreTimings = controller.ResetTimings,
 };
 menu = new OverlayMenu(() => loader.Plugins, dataDirectory, LogLine, loader, diagContext);
-CrashSave.Install(menu.SaveAll);
+var crashes = new CrashLog(dataDirectory);
+crashes.Start(LogLine);
+CrashSave.Install(menu.SaveAll, crashes);
 
 // Optional debounced watcher for automatic hot-reload when plugin DLLs are rebuilt.
 using FileSystemWatcher? pluginWatcher = Directory.Exists(pluginsDir)
@@ -128,6 +185,22 @@ var snapshot = new List<(string Label, nint Address, byte[] Data)>(); // used by
 var lastUiHoverSnap = new Dictionary<string, nint>(StringComparer.Ordinal);
 
 // ---- Command prompt (read-only helpers for exploring the game) ----
+// After a patch, or while plugins are locked, run 'verify' by itself once the character can be read.
+if (gamePatched || !gate.IsOpen) _ = Task.Run(async () =>
+{
+    for (var second = 0; game.IsAlive; second++)
+    {
+        if (reader.EnsureResolved() && reader.ReadLocalPlayer() != 0) break;
+        if (second == 120) LogLine($"[build] still no readable character ({reader.Status}). If you are in game, run 'state' and 'player'.");
+        await Task.Delay(1000);
+    }
+    if (!game.IsAlive) return;
+    await Task.Delay(5000); // let the area finish loading
+    LogLine("[build] running 'verify' for this build.");
+    try { VerifyCommand(); }
+    catch (Exception ex) { LogLine($"[build] verify failed: {ex.Message}"); }
+});
+
 var commandThread = new Thread(() => RunCommands()) { IsBackground = true };
 commandThread.Start();
 
@@ -146,8 +219,10 @@ void RunCommands()
             switch (parts[0].ToLowerInvariant())
             {
                 case "stamp": StampCommand(parts); break;
+                case "updates": UpdatesCommand(parts); break;
                 case "base": Console.WriteLine($"Base 0x{game!.BaseAddress:X}, size 0x{game.ModuleSize:X}"); break;
                 case "state": StateCommand(); break;
+                case "verify": VerifyCommand(); break;
                 case "player": PlayerCommand(); break;
                 case "buffs": BuffsCommand(); break;
                 case "ebuffs": EntityBuffsCommand(parts); break;
@@ -176,9 +251,9 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | baseprobe <hexaddr> | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
+    "Commands:  verify | state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | baseprobe <hexaddr> | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
     "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors> | uihover [sec]\n" +
-    "           entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
+    "           updates [seen] | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
 
 string Rva(nint address)
@@ -373,7 +448,7 @@ void SkillsCommand(string[] parts)
         var fromRow = s.SkillLevel > 0
             ? $"cast={s.CastTimeMs}ms  gem={s.IsGem}  support={s.IsSupport}"
             : "cast=-  gem=-  support=-";
-        Console.WriteLine($"  lvl {(s.SkillLevel > 0 ? s.SkillLevel.ToString() : "-"),2}  {label,-48} id={s.SkillId}  uses={s.TotalUses}  cd={s.CooldownMs}ms  {fromRow}");
+        Console.WriteLine($"  lvl {(s.SkillLevel > 0 ? s.SkillLevel.ToString() : "-"),2}  {label,-48} id={s.SkillId}  info=0x{s.IdAndEquipmentInfo:X8}  uses={s.TotalUses}  cd={s.CooldownMs}ms  {fromRow}");
     }
 
     var cds = actor.Cooldowns;
@@ -498,27 +573,163 @@ void ModsCommand(string[] p)
         if (target is null) { Console.WriteLine($"Hovered entity 0x{hovered.Address:X} is not in EntityList."); return; }
     }
 
-    // A ground drop is a WorldItem wrapper; the mods and base type are on the item entity inside it.
-    if (target.GetComponent<Poe2Overlay.Core.Entities.Components.WorldItem>() is { } worldItem)
+    if (controller!.GetItemInfo(target) is not { } details)
     {
-        var item = worldItem.ReadItemEntity(reader!);
-        if (item is null) { Console.WriteLine($"World item 0x{target.Address:X}: could not read the item inside it."); return; }
-        target = item;
+        Console.WriteLine($"World item 0x{target.Address:X}: could not read the item inside it.");
+        return;
     }
 
-    var baseComp = target.GetComponent<Poe2Overlay.Core.Entities.Components.Base>();
-    if (baseComp?.BaseItemType is { } bt)
+    if (details.BaseItemType is { } bt)
         Console.WriteLine($"BaseItemType: {bt.Name} ({bt.Id})  size={bt.Width}x{bt.Height}  dropLvl={bt.DropLevel}  domain={bt.ModDomain}  corrupted={bt.IsCorrupted}");
-    else if (baseComp?.RePoEItem is { } info)
+    else if (details.RePoE is { } info)
         Console.WriteLine($"Base item (RePoE): {info.Name} [{info.ItemClass}]  size={info.InventoryWidth}x{info.InventoryHeight}  dropLvl={info.DropLevel}");
 
-    var mods = target.GetComponent<Poe2Overlay.Core.Entities.Components.Mods>()?.AllMods
-        ?? target.GetComponent<Poe2Overlay.Core.Entities.Components.ObjectMagicProperties>()?.AllMods
-        ?? Array.Empty<Poe2Overlay.Core.Entities.Components.ItemMod>();
+    Console.WriteLine($"Item: {details.BaseName}  size={details.Width}x{details.Height}  rarity={details.Rarity}  slot={details.Slot?.ToString() ?? "-"}");
 
-    Console.WriteLine($"Entity 0x{target.Address:X} ({target.Path}) — {mods.Count} mods:");
-    foreach (var m in mods)
+    foreach (var skill in details.GrantedSkills)
+        Console.WriteLine($"Grants skill: {skill}");
+
+    Console.WriteLine($"Entity 0x{details.Address:X} ({details.Path}) — {details.Mods.Count} mods:");
+    foreach (var m in details.Mods)
         Console.WriteLine($"  [{m.Category,-9}] {m.GenerationType,-10} lvl {m.Level,2}  {m.Id,-32} \"{m.Name}\"  values=[{string.Join(", ", m.Values)}]");
+}
+
+// Post-patch check: runs each main read once and reports which ones still give sensible values.
+void VerifyCommand()
+{
+    int failed = 0, skipped = 0;
+    var results = new List<string>();
+
+    void Report(string line)
+    {
+        Console.WriteLine(line);
+        results.Add(line);
+    }
+
+    // true = pass, false = fail, null = nothing to test it with.
+    void Check(string name, Func<(bool? Ok, string Detail)> test)
+    {
+        (bool? Ok, string Detail) r;
+        try { r = test(); }
+        catch (Exception ex) { r = (false, ex.Message); }
+        if (r.Ok == false) failed++;
+        else if (r.Ok is null) skipped++;
+        Report($"  {(r.Ok is null ? "SKIP" : r.Ok.Value ? "PASS" : "FAIL")}  {name,-16} {r.Detail}");
+    }
+
+    Poe2Overlay.Core.Entities.Entity? Load(nint address)
+    {
+        var view = address == 0 ? null : reader!.ReadEntity(address);
+        return view is null ? null : new Poe2Overlay.Core.Entities.Entity(new Poe2Overlay.Core.Entities.EntitySnapshot(
+            address, view.Id, view.Path, view.IsValid, System.Numerics.Vector3.Zero, view.Components), memory!);
+    }
+
+    Check("Player", () =>
+    {
+        var info = reader!.ReadLocalPlayerInfo();
+        return info is null
+            ? (false, reader.Status)
+            : (info.Level is >= 1 and <= 100 && info.LifeMax > 0, $"level {info.Level}, life {info.LifeCurrent}/{info.LifeMax}");
+    });
+
+    var data = ServerDataReader.Read(memory!, reader!);
+    var gear = data?.Inventories
+        .Where(inv => GrantedSkills.IsGearSlot((InventoryId)inv.InventoryId))
+        .SelectMany(inv => inv.Items)
+        .ToList();
+    Check("Inventories", () => data is null
+        ? (false, reader!.Status)
+        : (data.Inventories.Count > 0, $"{data.Inventories.Count} inventories, {gear!.Count} equipped items"));
+
+    Check("Item base types", () =>
+    {
+        if (gear is not { Count: > 0 }) return (null, "equip some items");
+        var good = gear.Count(i => Load(i.ItemEntityAddress) is { } item
+            && item.GetComponent<Poe2Overlay.Core.Entities.Components.Base>()?.BaseItemType?.Id == item.Path);
+        return (good == gear.Count, $"{good} of {gear.Count} match the item's path");
+    });
+
+    Check("RePoE data", () =>
+    {
+        if (gear is not { Count: > 0 }) return (null, "equip some items");
+        var found = gear.Count(i => RePoEData.TryGetBaseItem(i.Path, out _));
+        return (found > 0, $"{found} of {gear.Count} equipped bases found");
+    });
+
+    Check("Item mods", () =>
+    {
+        var count = gear?.Sum(i => Load(i.ItemEntityAddress)?.GetComponent<Poe2Overlay.Core.Entities.Components.Mods>()?.AllMods.Count ?? 0) ?? 0;
+        return count > 0 ? (true, $"{count} mods on equipped items") : (null, "none read; expected only if no equipped item has mods");
+    });
+
+    var player = Load(reader!.ReadLocalPlayer());
+
+    Check("Active skills", () =>
+    {
+        var skills = player?.GetComponent<Poe2Overlay.Core.Entities.Components.Actor>()?.ActiveSkills;
+        if (skills is null) return (false, "no Actor component");
+        var levelled = skills.Count(s => s.SkillLevel is > 0 and <= 50 && s.DisplayedName.Length > 0);
+        return (levelled > 0, $"{skills.Count} skills, {levelled} with a level and name");
+    });
+
+    Check("Weapon set", () => controller!.GetActiveWeaponSet() is { } weaponSet ? (true, $"set {weaponSet}") : (false, "not 0 or 1"));
+
+    Check("Granted skills", () =>
+    {
+        var granted = controller!.GetEquippedGrantedSkills();
+        if (granted.Count == 0) return (null, "equip an item that grants a skill");
+        var levelled = granted.Count(g => g.Skill.Levels.Count > 0);
+        return (levelled == granted.Count, $"{levelled} of {granted.Count} have a level");
+    });
+
+    Check("Stats", () =>
+    {
+        var count = player?.GetComponent<Poe2Overlay.Core.Entities.Components.Stats>()?.StatsChangedByItems.Count ?? 0;
+        return (count > 0, $"{count} stats from items");
+    });
+
+    Check("Buffs", () =>
+    {
+        var buffs = reader!.ReadPlayerBuffs();
+        if (buffs is null) return (false, reader.Status);
+        if (buffs.Count == 0) return (null, "no active effects");
+        var typed = buffs.Count(b => b.BuffType != 0);
+        return (typed == buffs.Count, $"{typed} of {buffs.Count} effects have a type");
+    });
+
+    Report(failed == 0 ? $"No failures ({skipped} skipped)." : $"{failed} failed, {skipped} skipped.");
+
+    // Append, never overwrite, so earlier good runs stay as the baseline. docs/ is part of the project, unlike data/.
+    var root = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory))) ?? baseDir;
+    var historyPath = Path.Combine(root, "docs", "verify-history.txt");
+    try
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!);
+        var header = string.Create(CultureInfo.InvariantCulture,
+            $"== {DateTime.Now:yyyy-MM-dd HH:mm}  offsets {offsets.GameVersion}  module size 0x{game!.ModuleSize:X} ==");
+        File.AppendAllLines(historyPath, results.Prepend(header).Append(""));
+        Console.WriteLine($"Saved to {historyPath}");
+    }
+    catch (Exception ex) { Console.WriteLine($"Could not save the results: {ex.Message}"); }
+
+    if (failed == 0 && !gate.IsOpen)
+    {
+        try { gate.MarkVerified(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { LogLine($"[gate] could not save the result: {ex.Message}"); }
+        LogLine("[gate] 'verify' passed: loading plugins.");
+        ReloadPluginsCommand();
+    }
+}
+
+string BuildFingerprint()
+{
+    uint buildTime = 0;
+    var dos = game!.ReadBytes(game.BaseAddress, 0x40);
+    if (dos is not null && game.ReadBytes(game.BaseAddress + BitConverter.ToInt32(dos, 0x3C), 12) is { } header)
+        buildTime = BitConverter.ToUInt32(header, 8);
+    return PluginGate.Fingerprint(game.ModuleSize, buildTime,
+        File.ReadAllText(Path.Combine(baseDir, "config", "offsets.json")),
+        File.ReadAllBytes(Path.Combine(baseDir, "GameOffsets.dll")));
 }
 
 // Looks for the BaseItemTypes row near an item's Base component. That table's Id is the item's full metadata path,
@@ -595,6 +806,7 @@ void PluginsCommand(string[] p)
         return;
     }
 
+    Console.WriteLine(controller.TimingSummary);
     Console.WriteLine($"Loaded plugins ({loader!.Plugins.Count}):");
     foreach (var pl in loader.Plugins)
     {
@@ -617,6 +829,21 @@ void ReloadOffsetsCommand()
         _ = new GameReader(memory, OffsetStore.Load(path), signatures, LogLine);
         offsets!.Reload(path);
         controller.ReloadOffsets();
+        // The new offsets need their own 'verify' pass.
+        var wasOpen = gate.IsOpen;
+        gate.Use(BuildFingerprint());
+        if (!gate.IsOpen)
+        {
+            menu.SaveAll();
+            loader.ShutdownAll();
+            controller.ResetRequests();
+            LogLine("[gate] offsets changed: plugins unloaded until 'verify' passes.");
+        }
+        else if (!wasOpen)
+        {
+            LogLine("[gate] these offsets have already passed 'verify': loading plugins.");
+            ReloadPluginsCommand();
+        }
     }
     catch (Exception ex)
     {
@@ -797,11 +1024,13 @@ void InspectCommand(string[] p)
     }
 }
 
-// Compares the running game's main module size with offsets.json. Only warns: nothing is blocked.
+// Compares the running game's main module size with offsets.json. Only warns: blocking plugins is PluginGate's job.
 void CheckGameBuild()
 {
     var running = (long)game!.ModuleSize;
     var expected = offsets.ExpectedModuleSize;
+    // A patch can keep the module size, so a stamped build timestamp is compared as well.
+    var versionChanged = offsets.GameVersion.StartsWith("build-20", StringComparison.Ordinal) && DetectGameVersion() != offsets.GameVersion;
 
     var fileVersion = "";
     try { fileVersion = game.MainModule.FileVersionInfo.FileVersion ?? ""; } catch { /* not available */ }
@@ -809,11 +1038,25 @@ void CheckGameBuild()
 
     if (expected is null)
         Console.WriteLine("[build] offsets.json has no gameVersion/moduleSize yet. Once 'player' shows your character correctly, type 'stamp' to record this build and turn on the patch check.");
-    else if (expected == running)
+    else if (expected == running && !versionChanged)
         Console.WriteLine($"[build] the game's module size matches offsets.json (0x{running:X}).");
     else
-        Console.WriteLine($"[build] WARNING: the game's module size is 0x{running:X} but offsets.json was verified against 0x{expected:X}. " +
-                          "The game has probably been patched, so offsets and signatures may be outdated. Plugins will still run.");
+    {
+        gamePatched = true;
+        LogLine($"[build] WARNING: the running game (size 0x{running:X}) does not match offsets.json ({offsets.GameVersion}, 0x{expected:X}). " +
+                "The game has probably been patched, so offsets and signatures may be outdated.");
+    }
+}
+
+void UpdatesCommand(string[] p)
+{
+    if (updates is null) { Console.WriteLine("Update checks are off (--no-update-check)."); return; }
+    if (p.Length > 1 && p[1].Equals("seen", StringComparison.OrdinalIgnoreCase))
+    {
+        updates.MarkUpstreamSeen();
+        Console.WriteLine("Upstream commits marked as reviewed.");
+    }
+    updates.CheckAsync().GetAwaiter().GetResult();
 }
 
 // stamp: records the running game's version and module size in offsets.json (project copy and the build copy), so the patch
@@ -1064,6 +1307,23 @@ string ResolveDataDirectory()
 var useGdi = args.Contains("--gdi");
 Action closeOverlay = () => { };
 
+// Says how the game ended. Only an exit code that shows a crash is recorded for the next start.
+void ReportGameExit()
+{
+    var code = game.ExitCode;
+    if (code is { } value && CrashLog.DescribeCrashCode(value) is { } crash)
+    {
+        LogLine($"[game] the game crashed: {crash}.");
+        spikes?.Note($"game: crashed: {crash}");
+        crashes.Record($"The game crashed: {crash}");
+    }
+    else
+    {
+        LogLine(code is null ? "[game] the game closed (exit code not available)."
+            : $"[game] the game closed (exit code 0x{code:X8}, which does not show a crash).");
+    }
+}
+
 var tickThread = new Thread(() =>
 {
     var sinceSave = System.Diagnostics.Stopwatch.StartNew();
@@ -1072,7 +1332,16 @@ var tickThread = new Thread(() =>
     {
         // A fault in one update must never end this loop: the autosave below runs on this thread, so a dead loop
         // would silently stop saving settings. Log each distinct fault once and carry on.
-        try { tracker.Update(); controller.Update(); loader.Tick(); }
+        try
+        {
+            var gcStart = GC.GetTotalPauseDuration();
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            tracker.Update();
+            spikes?.Report("core: Player", System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                SpikeLog.TickLimitMs, (GC.GetTotalPauseDuration() - gcStart).TotalMilliseconds, "reading the player");
+            controller.Update();
+            loader.Tick();
+        }
         catch (Exception ex)
         {
             var fault = $"{ex.GetType().Name}: {ex.Message}";
@@ -1083,12 +1352,34 @@ var tickThread = new Thread(() =>
         if (sinceSave.ElapsedMilliseconds >= 1000)
         {
             sinceSave.Restart();
-            try { menu.SaveAll(); } catch (Exception ex) { Console.WriteLine($"[settings] autosave failed: {ex.Message}"); }
+            try
+            {
+                var gcStart = GC.GetTotalPauseDuration();
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                menu.SaveAll();
+                spikes?.Report("core: Autosave", System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                    SpikeLog.TickLimitMs, (GC.GetTotalPauseDuration() - gcStart).TotalMilliseconds, "preparing settings for saving");
+            }
+            catch (Exception ex) { Console.WriteLine($"[settings] autosave failed: {ex.Message}"); }
         }
         Thread.Sleep(50);
     }
 
-    // The game closed: shut the overlay down on its own thread.
+    ReportGameExit();
+    if (!menu.CloseWithGame)
+    {
+        LogLine("[game] 'Close when the game closes' is off: close this window to quit. Restart the program to attach to the game again.");
+        menu.SaveAll();
+        loader.ShutdownAll();
+        // Keep saving, and close if the option is turned on from the settings window.
+        while (!menu.CloseWithGame)
+        {
+            Thread.Sleep(500);
+            menu.SaveAll();
+        }
+    }
+
+    // Shut the overlay down on its own thread.
     closeOverlay();
 }) { IsBackground = true };
 tickThread.Start();
@@ -1106,7 +1397,7 @@ if (useGdi)
     var uiThread = new Thread(() =>
     {
         Application.EnableVisualStyles();
-        overlay = new OverlayWindow(game.GetWindowHandle, loader.Render, () => menu.KeepPluginsOnTop);
+        overlay = new OverlayWindow(game.GetWindowHandle, RenderPlugins, () => menu.KeepPluginsOnTop);
         Application.Run(overlay);
     });
     uiThread.SetApartmentState(ApartmentState.STA);
@@ -1117,7 +1408,7 @@ else
 {
     using var imguiOverlay = new ImGuiOverlay(
         game.GetWindowHandle,
-        loader.Render,
+        RenderPlugins,
         menu.Draw,
         () => menu.IsOpen,
         () => menu.OverlayFps,
@@ -1125,8 +1416,14 @@ else
         () => menu.KeepPluginsOnTop,
         menu.PollHotkey);
     closeOverlay = imguiOverlay.Close;
+    imguiOverlay.DeviceLog = message =>
+    {
+        LogLine($"[overlay] {message}");
+        spikes?.Note($"overlay: {message}");
+    };
     await imguiOverlay.Run();
 }
 lock (autoReloadGate) { autoReloadTimer?.Dispose(); autoReloadTimer = null; }
 menu.SaveAll();
 loader.ShutdownAll();
+if (!SettingsStore.Flush(10_000)) Console.WriteLine("[settings] not every file was saved in time.");

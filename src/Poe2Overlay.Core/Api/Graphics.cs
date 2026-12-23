@@ -35,6 +35,33 @@ public sealed class Graphics
 
     public Vector2 MeasureText(string text) => Raw.MeasureText(text);
 
+    /// <summary>
+    /// Scales what is drawn until disposed, as one panel whose top-left setting is <paramref name="origin"/>. See
+    /// <see cref="HudScale"/>.
+    /// </summary>
+    public IDisposable Hud(Vector2 origin)
+    {
+        var previous = Raw;
+        Canvas = ScaledCanvas.Panel(previous, origin);
+        return new Restore(this, previous);
+    }
+
+    /// <summary>
+    /// Scales the size of what is drawn around <paramref name="anchor"/> until disposed, without moving the anchor.
+    /// For labels, bars and markers placed from game data.
+    /// </summary>
+    public IDisposable At(Vector2 anchor)
+    {
+        var previous = Raw;
+        Canvas = ScaledCanvas.Around(previous, anchor);
+        return new Restore(this, previous);
+    }
+
+    private sealed class Restore(Graphics graphics, IOverlayCanvas previous) : IDisposable
+    {
+        public void Dispose() => graphics.Canvas = previous;
+    }
+
     public void DrawText(string text, Vector2 position, Color color) => Raw.Text(position.X, position.Y, text, ToArgb(color));
     public void DrawText(string text, Vector2 position, uint argb = 0xFFFFFFFF) => Raw.Text(position.X, position.Y, text, argb);
     public void DrawText(string text, float x, float y, uint argb = 0xFFFFFFFF) => Raw.Text(x, y, text, argb);
@@ -96,7 +123,8 @@ public sealed class Graphics
         if (radius <= 0f || segments < 3) return;
         if (SupportsImGui)
         {
-            ImGui.GetBackgroundDrawList().AddCircle(center, radius, ToImGuiAbgr(color), segments, thickness);
+            var (c, scale) = Placed(center);
+            ImGui.GetBackgroundDrawList().AddCircle(c, radius * scale, ToImGuiAbgr(color), segments, thickness * scale);
             return;
         }
 
@@ -117,7 +145,8 @@ public sealed class Graphics
         if (radius <= 0f || segments < 3) return;
         if (SupportsImGui)
         {
-            ImGui.GetBackgroundDrawList().AddCircleFilled(center, radius, ToImGuiAbgr(color), segments);
+            var (c, scale) = Placed(center);
+            ImGui.GetBackgroundDrawList().AddCircleFilled(c, radius * scale, ToImGuiAbgr(color), segments);
             return;
         }
 
@@ -164,6 +193,10 @@ public sealed class Graphics
         if (prev is { } last && first is { } start)
             Raw.Line(last.X, last.Y, start.X, start.Y, argb, thickness);
     }
+
+    // Circles go straight to ImGui, so they apply the panel's scaling themselves.
+    private (Vector2 Point, float Scale) Placed(Vector2 point) =>
+        Raw is ScaledCanvas scaled ? (scaled.Map(point.X, point.Y), scaled.Scale) : (point, 1f);
 
     private static Vector2 AlignPosition(Vector2 position, Vector2 size, FontAlign align)
     {

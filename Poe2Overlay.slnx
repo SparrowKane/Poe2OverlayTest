@@ -6,6 +6,7 @@
     <Project Path="plugins/GameHelper2Demo/GameHelper2Demo.csproj" />
     <Project Path="plugins/EntityBuffLog/EntityBuffLog.csproj" />
     <Project Path="plugins/EntityOverlay/EntityOverlay.csproj" />
+    <Project Path="plugins/GrantedSkillsOverlay/GrantedSkillsOverlay.csproj" />
     <Project Path="plugins/LootHighlighter/LootHighlighter.csproj" />
     <Project Path="plugins/MapOverlay/MapOverlay.csproj" />
     <Project Path="plugins/MinionTracker/MinionTracker.csproj" />

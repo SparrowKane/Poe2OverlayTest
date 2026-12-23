@@ -13,8 +13,7 @@ namespace GameOffsets.Objects.Components
     ///     dropped Greater Orb of Augmentation:
     ///     <list type="bullet">
     ///         <item><c>+0x10</c> → a row whose <c>+0x30</c> is a pointer to the UTF-16 display name.</item>
-    ///         <item><c>+0x18</c> → the BaseItemTypes row (<c>+0x00</c> internal id e.g.
-    ///         "CurrencyAddModToMagic2", <c>+0x08</c> .dds art, <c>+0x10</c> .ao).</item>
+    ///         <item>The name row's <c>+0x50</c> → the BaseItemTypes row (see <see cref="BaseItemTypesLinkOffset" />).</item>
     ///     </list>
     ///     The display name is the price-lookup key for NON-unique items (currency / runes /
     ///     essences / …) whose shared .dds art can't disambiguate across tiers.
@@ -27,7 +26,7 @@ namespace GameOffsets.Objects.Components
         // → name row; (name row + DisplayNameOffset) is a pointer to the UTF-16 display name.
         [FieldOffset(0x0010)] public IntPtr DisplayNameRowPtr;
 
-        // → BaseItemTypes row; (row + 0x00) is a pointer to the internal (metadata) base-type id.
+        // Not the BaseItemTypes row (see BaseItemTypesLinkOffset): it has a short id. Nothing reads it now.
         [FieldOffset(0x0018)] public IntPtr BaseItemTypesRowPtr;
 
         /// <summary>Offset within <see cref="DisplayNameRowPtr" />'s row of the UTF-16 display-name pointer.</summary>

@@ -5,6 +5,9 @@
         <LangVersion>latest</LangVersion>
         <NoWarn>1701;1702; 1591</NoWarn>
         <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+        <!-- The plugin gate hashes this DLL, so a new git commit alone must not change it. -->
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">

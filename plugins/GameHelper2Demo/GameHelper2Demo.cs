@@ -84,6 +84,7 @@ public sealed class GameHelper2Demo : PCore<GameHelper2DemoSettings>
     public override void DrawUI()
     {
         var pos = new Vector2(Settings.X.Value, Settings.Y.Value);
+        using var hud = Graphics.Hud(pos);
         var text = _vitalsLine.Length > 0 ? $"{_line}\n{_vitalsLine}" : _line;
         Graphics.DrawTextWithBackground(
             text,

@@ -13,8 +13,8 @@ public sealed class BuffListSettings : ISettings
     [Menu("Show timers", "Seconds left next to each effect")] public ToggleNode ShowTimers { get; set; } = new(true);
     [Menu("Show timer bars", "A thin bar under each timed effect")] public ToggleNode ShowTimerBars { get; set; } = new(true);
     [Menu("Use RePoE names", "Use human-readable names from RePoE buffs.json when no friendlyName override is set")] public ToggleNode UseRePoENames { get; set; } = new(true);
-    [Menu("Color debuffs", "Tint debuffs/ailments (BuffKind.Debuff or RePoE Debuff category)")] public ToggleNode ColorDebuffs { get; set; } = new(true);
-    [Menu("Hide internal effects", "Hide internal/technical state effects (BuffType 18) automatically")] public ToggleNode HideInternal { get; set; } = new(false);
+    [Menu("Color debuffs", "Tint debuffs, ailments, hexes and marks")] public ToggleNode ColorDebuffs { get; set; } = new(true);
+    [Menu("Hide internal effects", "Hide effects the game data marks invisible. Flask effects stay (see Show flasks)")] public ToggleNode HideInternal { get; set; } = new(false);
     [Menu("Max lines")] public RangeNode<int> MaxLines { get; set; } = new(15, 1, 50);
     [Menu("Buff list X")] public RangeNode<int> X { get; set; } = new(260, 0, 3840);
     [Menu("Buff list Y")] public RangeNode<int> Y { get; set; } = new(20, 0, 2160);
@@ -121,6 +121,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     private string _detailsPath = "";                                       // TEMPORARY: effect type logging
     private readonly HashSet<string> _seenTypes = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
     private readonly HashSet<string> _seenDetails = new(StringComparer.Ordinal); // TEMPORARY: effect type logging
+    private readonly HashSet<byte> _announcedTypes = new();
     private DateTime _lastWrite = DateTime.MinValue;
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _alerted = new(StringComparer.OrdinalIgnoreCase);
@@ -308,7 +309,10 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
     private bool IsHidden(Config config, BuffInfo buff)
     {
         if (!Settings.ShowFlasks.Value && buff.IsFlask) return true;
-        if (Settings.HideInternal.Value && buff.IsInternal) return true;
+        // By the Invisible flag, not type 18: that type only means "no category" and includes visible skill buffs.
+        // Flask effects are flagged invisible too, so they are left to the Show flasks setting.
+        if (Settings.HideInternal.Value && !buff.IsFlask
+            && RePoEData.TryGetBuff(buff.Name, out var data) && data.Invisible) return true;
 
         if (!config.HiddenByName.TryGetValue(buff.Name, out var hidden))
         {
@@ -328,6 +332,23 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
         if (fresh is null) return;
         try { File.AppendAllLines(_seenPath, fresh); }
         catch { /* ignore: not essential */ }
+    }
+
+    /// <summary>Says once per session when an effect has a type number that <see cref="BuffKind"/> does not list.</summary>
+    private void AnnounceNewTypes(IEnumerable<BuffInfo> buffs)
+    {
+        foreach (var buff in buffs)
+        {
+            // Type 0 is skipped: it is what an unreadable definition gives.
+            if (buff.BuffType == 0 || buff.Kind != BuffKind.Unknown || !_announcedTypes.Add(buff.BuffType)) continue;
+
+            var category = RePoEData.TryGetBuff(buff.Name, out var data) && data.Category is { Length: > 0 } c
+                ? c
+                : "none in RePoE";
+            Notifier?.Log(PluginName, $"new effect type {buff.BuffType}: {buff.Name} (category: {category})");
+            if (Settings.AlertSound.Value)
+                Notifier?.TryBeep(880, 100, Settings.AlertCooldownMs.Value);
+        }
     }
 
     // ---- TEMPORARY: effect type logging --------------------------------------------------------------------
@@ -455,6 +476,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
         {
             RecordNewNames(buffs);
             RecordTypes(buffs); // TEMPORARY: effect type logging
+            AnnounceNewTypes(buffs);
             var config = _config;
             var visible = buffs.Where(b => !IsHidden(config, b)).ToList();
             CheckAlerts(config, buffs);
@@ -476,6 +498,7 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
         var config = _config;
         float x = Settings.X.Value;
         float y = Settings.Y.Value;
+        using var hud = Graphics.Hud(new(Settings.X.Value, Settings.Y.Value));
 
         var title = snap.Hidden > 0
             ? $"Buffs ({snap.Visible.Count} shown, {snap.Hidden} hidden)"
@@ -494,7 +517,9 @@ public sealed class BuffListPlugin : BaseSettingsPlugin<BuffListSettings>
             var isDebuff = Settings.ColorDebuffs.Value && !buff.IsFlask &&
                            (buff.IsDebuff ||
                             (RePoEData.TryGetBuff(buff.Name, out var repoeBuff) &&
-                             repoeBuff.Category.Equals("Debuff", StringComparison.OrdinalIgnoreCase)));
+                             (repoeBuff.Category.Equals("Debuff", StringComparison.OrdinalIgnoreCase) ||
+                              repoeBuff.Category.Equals("Hex", StringComparison.OrdinalIgnoreCase) ||
+                              repoeBuff.Category.Equals("Mark", StringComparison.OrdinalIgnoreCase))));
             var textColor = buff.IsFlask ? ColorFlask : isDebuff ? ColorDebuff : ColorBuff;
             var barColor = buff.IsFlask ? ColorBarFlask : isDebuff ? ColorBarDebuff : ColorBarBuff;
 

@@ -1,5 +1,7 @@
 # Poe2Overlay
 
+AI assistants and other helpers: read `AGENTS.md` before doing any work.
+
 From-scratch overlay framework for Path of Exile 2.
 
 Design rules: The overlay is click-through. The framework has read and write access to the game's memory.
@@ -20,6 +22,21 @@ overrides remain in `config/offsets.json`, so existing code keeps working while 
 The `EntityOverlay` plugin is the demo for all of this: entity labels, hovered entity, and UI debug frames to check the camera and
 UI maths against what you see in game.
 
+## Granted skills
+`GameController.GetGrantedSkills(itemEntity)` lists the skills an item grants, from its base item (RePoE) or its unique
+mod. Each `GrantedSkill` has a `Name`, `Source` and `Levels` per weapon set; levels come from the character's active skills,
+so they are only known while the item is equipped, and unique mod skills are only named then. Call it from `Tick` and keep
+the result. The console's `mods` command shows the same list. `GetEquippedGrantedSkills()` returns it for every gear slot
+at once, which `plugins/GrantedSkillsOverlay` draws as a panel.
+
+## Item information
+
+`GameController.GetItemInfo(entity)` (or an item entity address) returns one `ItemDetails` for an equipped, carried or dropped item: base name, size, rarity, inventory slot, mods and granted skills. The console's `mods` command uses it. Inventories and character skills are read at most every 250 ms and shared by all callers, so a change can take that long to show.
+
+## Gear and weapon set events
+
+`GameController.GearChanged` reports each gear slot whose item changed, and `WeaponSetChanged` reports a weapon swap. Both fire on the tick thread, after the area, entity, level-up and death events that already existed. Gear is checked every 250 ms and must read the same twice. The first state is not reported, and an item that only gets a new address (as after an area change) is recognised by its path, rarity and mods. Plugins should unsubscribe in `OnClose`. The Host logs both events.
+
 ## Entities and components (ExileCore-style)
 `GameController.EntityList` gives `Entity` objects (path, id, `Pos`, `Kind`, `Rarity`, `IsAlive`, `DistanceTo`) and
 `GameController.Player` is the local player as an `Entity`. Components are typed wrappers found with `GetComponent<T>()`
@@ -33,11 +50,12 @@ As in ExileCore, an `Entity` object lasts as long as the entity does, `Pos` is r
 `GameController.Terrain` is the area's walkable grid (`IsWalkable(x, y)`); `plugins/TerrainOverlay` draws it around
 the character. Turn it off in the menu once you have checked it.
 `GameController.LargeMap` gives the open map's centre and grid-to-pixel scale; `plugins/MapOverlay` draws the walls
+The walls are built in the background, so they can appear a moment after loading.
 and monsters on it. `TerrainData.HeightAt(x, y)` gives ground height.
 To add a component: write `public sealed class Foo : EntityComponent` in `Entities/Components.cs`. `plugins/MonsterOverlay` is the example.
 
 `Buffs.StatusEffects` lists an entity's effects (name, time left, charges, source id, flask slot), enriched with RePoE display name/description/category when `data/repoe/buffs.json` is loaded; `HasBuff(name)` and `GetBuff(name)` are shortcuts.
-`Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`, `GetNamedStats`.
+`Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`, `GetNamedStats`. `AllStats` and `GetValue` give one value per key (buffs/actions first, then items); the two lists repeat each other, so they are never added.
 `Base` exposes `RePoEItem` and `DisplayName` (live name with RePoE fallback).
 Keys are Stats.dat row indexes and the process has no names for them, so to look stats up by id put a JSON object such as
 `{"1234": "base_maximum_life"}` in `data/stat_names.json`; without it everything still works by number.
@@ -66,6 +84,7 @@ older `IPlugin` interface keep working unchanged.
 ## Porting ExileCore2 plugins (compatibility layer)
 `src/Poe2Overlay.Compat.ExileCore2` provides the `ExileCore2.*` namespaces on top of Core, so an ExileCore2 plugin can be ported by pointing
 its project at this one (see `plugins/ExileCore2Demo`) instead of `ExileCore2.dll`. It is source compatible, not binary compatible.
+The common ExileCore2 names (`Entity.Pos`, `GridPos`, `Buff.Timer`, `MaxTime`, `BuffCharges`, `TryGetBuff`, `MPPercentage`, `EnchantedMods`, `ActiveWeaponSetIndex`) work beside the older ones.
 What exists so far: `ExileCore2.BaseSettingsPlugin<T>` (`OnLoad`, `Initialise`, `AreaChange(AreaInstance)`, `EntityAdded/EntityRemoved(Entity)`,
 `Tick`, `Render`, `DrawSettings`, `OnClose`, `LocalPlayer`, `LogMessage`, `LogError`, `DirectoryFullName`, `ConfigDirectory`), `ExileCore2.GameController`
 (`Game`, `IngameState`, `Data`, `Camera`, `EntityListWrapper`, `Area`, `Player`, `WorldToScreen`, `Core`), `ExileCore2.Shared.Interfaces.ISettings`,
@@ -86,7 +105,7 @@ See `plugins/GameHelper2Demo` for a minimal template.
 
 ## RePoE PoE2 static data
 Run `scripts/update-repoe.ps1` to download `world_areas.json`, `base_items.json`, and `buffs.json` (plus optional `mods.json` and `stats.json`) from `https://repoe-fork.github.io/poe2/` into `data/repoe/`.
-The Host loads whichever files exist at startup via `RePoEData` (no network calls at runtime). Use `repoe`, `repoe area <id>`, `repoe item <metadataId>`, or `repoe buff <id>` in the console to inspect loaded entries.
+The Host loads whichever files exist at startup via `RePoEData` (loading makes no network calls). Use `repoe`, `repoe area <id>`, `repoe item <metadataId>`, or `repoe buff <id>` in the console to inspect loaded entries.
 
 ## PoE2 Schema v7 Structs & Readers
 `src/GameOffsets/Objects/FilesStructures/` includes typed PoE2 schema v7 layouts (`WorldAreaDatOffsets`, `BuffDefinitionsOffset`, `GrantedEffectsDatOffset`, `GrantedEffectsPerLevelDatOffset`, `ActiveSkillsDatOffset`, `StatsDatOffset`, `BaseItemTypesDatOffset`, `ModsDatOffset`) and generated enums (`PoE2SchemaEnums.cs`).
@@ -95,15 +114,23 @@ The Host loads whichever files exist at startup via `RePoEData` (no network call
 - `Base.BaseItemType` reads typed `BaseItemTypes.dat` row metadata.
 - `Mods` and `ObjectMagicProperties` decode all 5 mod arrays (`Implicit`, `Explicit`, `Enchant`, `Hellscape`, `Crucible`) via `Mods.dat`.
 - `Actor.ActiveSkills` and `Actor.Cooldowns` read skill/granted-effect metadata and cooldown buckets (cached with a 4 ms TTL alongside `Buffs.StatusEffects`, `Stats.AllStats`, and `AllMods`).
-- `GameController` exposes safe tick-thread events: `AreaChanged`, `EntityAdded`, `EntityRemoved`, `PlayerLevelUp`, and `PlayerDied`.
-- `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults (`IsDisabled`, `ResetFaults`, `ResetAllFaults`), runtime diagnostics (`GetDiagnostics` with `LastTickMs`/`MaxTickMs`/`LastRenderMs`/`MaxRenderMs`/`TotalFaults`/`LastError`, plus `ResetTimings`), and collectible in-memory hot-reload (`LoadFromCollectible`, `ReloadCollectible`) with shared-batch sibling assembly resolution for compat plugins.
+- `GameController` exposes safe tick-thread events: `AreaChanged`, `EntityAdded`, `EntityRemoved`, `PlayerLevelUp`, and `PlayerDied`. Switching to another character does not count as a level-up or death.
+- `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults in `Tick` or in `Render`, counted separately (`IsDisabled`, `ResetFaults`, `ResetAllFaults`), runtime diagnostics (`GetDiagnostics` with `LastTickMs`/`MaxTickMs`/`LastRenderMs`/`MaxRenderMs`/`TotalFaults`/`LastError`, plus `ResetTimings`), and collectible in-memory hot-reload (`LoadFromCollectible`, `ReloadCollectible`) with shared-batch sibling assembly resolution for compat plugins.
 - `OverlayMenu` includes a sidebar plugin filter (when 4+ plugins are loaded) and a **Diagnostics** tab with live FPS, offset/game status, **Reload offsets**, **Reload plugins**, **Auto-reload** (debounced `plugins/` DLL watcher), **Reset timings**, per-plugin fault/timing table with **Reset** / **Reset all faults**, and a filterable **Recent Logs** viewer with **Copy logs** and **Clear logs**.
-- `BaseSettingsPlugin<TSettings>` exposes `Storage` (`PluginStorage`) and `Notifier` (`PluginNotifier`) from `OnLoad` onward. Built-in plugins: `XpBar` includes rolling XP/hour, time-to-level, session XP, and a reset button; `BuffList` supports opt-in low-time flask and wildcard-matched buff alerts (`alerts` in `data/BuffList.json`); `LootHighlighter` highlights ground drops by rarity/currency with opt-in drop alerts; `MinionTracker` shows active deployed entities grouped by skill name with optional drop alerts; `MonsterOverlay` highlights rare/unique monsters with optional proximity alerts.
+- `BaseSettingsPlugin<TSettings>` exposes `Storage` (`PluginStorage`) and `Notifier` (`PluginNotifier`) from `OnLoad` onward. Built-in plugins: `XpBar` includes rolling XP/hour, time-to-level, session XP, and a reset button; `BuffList` supports opt-in low-time flask and wildcard-matched buff alerts (`alerts` in `data/BuffList.json`); `LootHighlighter` highlights ground drops by rarity/currency with opt-in drop alerts; `MinionTracker` shows active deployed entities grouped by skill name with optional drop alerts; `MonsterOverlay` highlights rare/unique monsters with optional proximity alerts; `GrantedSkillsOverlay` lists the skills your equipped items grant, with levels.
+- Effect types (`BuffKind`): 1 buff, 2 debuff, 4 flask, 5 hex, 13 herald, 14 mark, 17 charm, 18 no RePoE category. `IsDebuff` covers debuffs, hexes and marks. `BuffList` announces a type that is not listed, and its **Hide internal effects** setting hides effects marked invisible (flasks excepted).
 - Stateful / interactive plugin services (`PluginServices.cs`) are wired into `PluginContext` per plugin by `PluginLoader.CreatePluginContext`:
   - `Storage` (`PluginStorage`) — sandboxed local storage under `data/plugin-storage/<plugin>/` with atomic writes, JSON helpers, and path-traversal guards.
   - `Notifier` (`PluginNotifier`) — rate-limited audio/console alerts (`TryBeep`, `TrySystemAlert`, `Log`).
   - `Http` (`PluginHttpClient`) — opt-in outbound HTTP helper populated when a plugin declares `PluginCapabilities.Network` (for webhooks, price-check APIs, or dashboards).
 - `UiElementReader` (plus `ExileCore2.PoEMemory.Element` and `GameHelper.RemoteObjects.UiElement`) includes `ReadChildByPath` / `GetChildByPath` and `FindChildByStringId`.
+
+## Closing, crashes and graphics resets
+The program closes when the game closes or crashes. Turn **Close when the game closes** off in the settings window to keep it open; With the setting on or off, the program never attaches to a new or second game instance after its first attach; restart it for that. A game exit code that shows a crash, and any unhandled error in the program, are logged to `data/crash.log` and summarised in the console at the next start. A run that ends without closing (for example ended from Task Manager) is reported as such, with no cause. An exit code names the kind of crash, not what led to it.
+
+If the graphics driver resets, the ImGui overlay creates a new device and carries on. This does not apply to `--gdi`.
+
+A settings file that cannot be opened (locked by another program) is left untouched; defaults are used until it can be read again.
 
 ## Writing memory
 `Memory.Write<T>(resolve, value, expect)` and `Memory.WriteBytes(resolve, bytes)` are available through `PluginContext.Memory`
@@ -121,7 +148,7 @@ accepts the current value. The `WriteResult` says which check failed. No check c
 Changes are to the client's copy only, so values the server owns are not changed on the server.
 
 ## Offline Tests
-Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check all 89 `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution (139 checks total):
+Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check the `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution:
     dotnet run --project tests/Poe2Overlay.Tests -c Release
 
 ## Plugin data folder
@@ -130,13 +157,60 @@ or deleting `bin/` never touches them. The Host finds the project root by walkin
 pass `--data <path>` or set the `POE2OVERLAY_DATA` environment variable. If no project root is found (for example a copied
 build folder), it falls back to a `data` folder next to the executable.
 
+Settings are saved by a background thread, so a slow disk does not pause updates or drawing. Saves still waiting are
+written before the program exits. While the performance log is on, each file written is listed in it with the time
+taken and the names of the settings that changed.
+
+## Update and patch checks
+
+At startup the Host compares the downloaded RePoE files and `data/schema/_Core.gql` with their online copies, and checks both GameHelper repositories for new `GameOffsets` commits. It only notifies. The first check records the current commits without reporting them, so run `scripts/compare-offsets.ps1` once to see existing differences. Type `updates` to check again, `updates seen` to accept the new commits, or start with `--no-update-check` to skip.
+
+`compare-offsets.ps1` writes `docs/offset-diff.txt` and changes no source. When the running game no longer matches the build recorded by `stamp`, the Host warns and runs `verify` once your character can be read.
+
+## Plugin gate
+
+Plugins are not loaded until `verify` has passed with no failures for the current game build, `offsets.json` and `GameOffsets.dll`. The Host runs `verify` once your character can be read; after a fix, type `verify` again. A pass is stored in `data/verified-build.txt` and loads the plugins. Reloading changed offsets while the Host runs unloads the plugins until `verify` passes again. Only the most recent pass is remembered; reloading that exact version loads them again. Skipped checks do not count as failures. Source and GameHelper update notices do not lock anything. To skip the gate once, start with `--no-plugin-gate`; to remove it, set `RequireVerifiedBuild` to false in `Program.cs`.
+
+## Window scaling
+
+Everything the overlay draws keeps the same share of the game window when it is resized or changes resolution. Settings
+in pixels are values at the reference size, which is taken from the game's monitor the first time and can be changed in
+the Settings tab (set to 0 to take it again). Panel positions follow the window's width and height; sizes follow its
+height. The **Scale panels** switch covers plugin drawings; the settings window has its own switch and shrinks to half
+size at most. Scaled text uses Consolas at the new size. With `--gdi`, text keeps its normal size.
+
+In a plugin, wrap a fixed panel in `using var hud = Graphics.Hud(origin);` and anything placed from game data in
+`using var scaled = Graphics.At(point);`. Call `MeasureText` inside that scope, or boxes come out the wrong size. ImGui text and spacing made during `Render` scale by themselves. Window sizes,
+positions and draw-list calls a plugin passes to ImGui directly do not: multiply them by
+`HudScale.Ratio(ImGui.GetIO().DisplaySize)`.
+
+## Core timings and unused reads
+
+The Diagnostics tab and the `plugins` console command show the time since the last reset (hours:minutes:seconds) and the last, average and peak time of the framework's own reads on the
+tick thread: camera and UI, entities (with the count) and the slower reads. Reads made while drawing are not included.
+"Reset timings" starts the averages, peaks and elapsed time again, and shows each old peak as "previous max". The timings also reset themselves at 999:59:59. Gear changes are read in the background; a read of 50 ms or more is noted in the performance log. Reloading or unloading plugins also forgets which data was asked for, so it is only
+read again once something requests it.
+
+Terrain is read in the background after a load, so `GameController.Terrain` stays null a little longer. The performance
+log shows how long each terrain read took, and breaks a slow "Slow reads" line into its parts.
+
+## Performance log (temporary)
+
+Slow work by the program or a plugin is written to `data/performance.log` with its likely cause: 50 ms or more on the
+tick thread, or 16 ms or more for a plugin's drawing. Each source gets at most one line per 10 seconds, with a count
+of the ones skipped. The cause is an estimate. Server lag is not measured, but a busy PC can slow any entry. Set
+`LogSpikes` to false in the Host's `Program.cs` to turn it off.
+
 ## Debug console
+    verify                pass/fail check of the main reads; each run is appended to docs/verify-history.txt
     state                 game state, area, entity counts, area-change counter
     player                local player entity, its components, and vitals
+    buffs                 local player buffs and debuffs, with type and source
     ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
     stats [max]           player stat key/value pairs
     skills [raw|dump <name>] local player Actor.ActiveSkills and cooldown buckets (raw: record ids; dump: one skill's bytes)
-    mods [hexaddr]        BaseItemType and decoded mods on hovered entity (or by address)
+    mods [hexaddr]        BaseItemType, granted skills and decoded mods on hovered entity (or by address)
+    baseprobe <hexaddr>   locate an item's BaseItemTypes row (used to check the offset after a patch)
     plugins [reload|resetall|reset <name>] list loaded plugins, metadata, timings, and fault/disabled state (reload, reset all, or re-enable one)
     reloadoffsets         reload config/offsets.json at runtime without restarting
     serverdata            local player ServerData, inventories, and items (with RePoE, stack, charges)

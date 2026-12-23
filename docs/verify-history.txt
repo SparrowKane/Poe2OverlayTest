@@ -1,0 +1,108 @@
+# Results of the console's `verify` command, oldest first. Each run is appended; do not overwrite earlier ones.
+# The latest run with no failures is the baseline. After a game patch, compare a new run with it.
+# Counts (items, mods, skills, stats, effects) change with gear and activity; look at PASS, FAIL and SKIP first.
+
+== First baseline (copied from console output, 2026-12; offsets build-20261217-230806) ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    50 skills, 28 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            5 of 5 effects have a type
+No failures (0 skipped).
+
+== 2026-12-22 21:49  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    50 skills, 28 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            5 of 5 effects have a type
+No failures (0 skipped).
+
+== 2026-12-22 22:12  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    50 skills, 28 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            5 of 5 effects have a type
+No failures (0 skipped).
+
+== 2026-12-23 00:02  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    52 skills, 30 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            5 of 5 effects have a type
+No failures (0 skipped).
+
+== 2026-12-23 00:09  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    52 skills, 30 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            5 of 5 effects have a type
+No failures (0 skipped).
+
+== 2026-12-23 02:32  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 33, life 583/583
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    50 skills, 28 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            6 of 6 effects have a type
+No failures (0 skipped).
+
+== 2026-12-23 03:25  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 3, life 64/66
+  PASS  Inventories      117 inventories, 3 equipped items
+  PASS  Item base types  3 of 3 match the item's path
+  PASS  RePoE data       3 of 3 equipped bases found
+  PASS  Item mods        1 mods on equipped items
+  PASS  Active skills    41 skills, 19 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   2 of 2 have a level
+  PASS  Stats            28 stats from items
+  PASS  Buffs            1 of 1 effects have a type
+No failures (0 skipped).
+
+== 2026-12-23 03:34  offsets build-20261217-230806  module size 0x53E7000 ==
+  PASS  Player           level 34, life 595/595
+  PASS  Inventories      117 inventories, 11 equipped items
+  PASS  Item base types  11 of 11 match the item's path
+  PASS  RePoE data       11 of 11 equipped bases found
+  PASS  Item mods        56 mods on equipped items
+  PASS  Active skills    50 skills, 28 with a level and name
+  PASS  Weapon set       set 1
+  PASS  Granted skills   6 of 6 have a level
+  PASS  Stats            96 stats from items
+  PASS  Buffs            6 of 6 effects have a type
+No failures (0 skipped).
+

@@ -27,6 +27,8 @@ public enum BuffSource { Unknown, Self, Other, Mixed }
 /// 1 = Buff (all matched RePoE category "Buff", e.g. forged_in_flame, minion_resummon_timer),
 /// 2 = Debuff (all matched RePoE category "Debuff", e.g. ignited, bleeding, poison, mud_slow, caustic_cloud),
 /// 4 = Flask (all matched RePoE category "Flask", e.g. flask_effect_life, flask_effect_mana),
+/// 5 = Hex, 13 = Herald, 17 = Charm (curse_vulnerability, curse_enfeeble; herald_of_blood, _ice, _thunder; utility_charm_fire_resistance),
+/// 14 = Mark (freezing_mark),
 /// 18 = Internal (all matched RePoE category None / uncategorized, e.g. sprint/stun tracking, grace_period, track_movement).
 /// </summary>
 public enum BuffKind : byte
@@ -35,6 +37,10 @@ public enum BuffKind : byte
     Buff = 1,
     Debuff = 2,
     Flask = 4,
+    Hex = 5,
+    Herald = 13,
+    Mark = 14,
+    Charm = 17,
     Internal = 18,
 }
 
@@ -54,7 +60,7 @@ public sealed record BuffInfo(
 {
     public BuffKind Kind => Enum.IsDefined(typeof(BuffKind), BuffType) ? (BuffKind)BuffType : BuffKind.Unknown;
     public bool IsBuff => Kind == BuffKind.Buff;
-    public bool IsDebuff => Kind == BuffKind.Debuff;
+    public bool IsDebuff => Kind is BuffKind.Debuff or BuffKind.Hex or BuffKind.Mark;
     public bool IsInternal => Kind == BuffKind.Internal;
 }
 
@@ -353,15 +359,20 @@ public sealed class GameReader
         var visited = new HashSet<nint>();
         stack.Push(root);
 
+        // Each node is read in one call: one call per field would be five per entity.
+        var block = new byte[Math.Max(Math.Max(_nodeLeft, _nodeRight) + 8, Math.Max(_nodeValue + 8, Math.Max(_nodeKey + 4, _nodeIsNil + 1)))];
+
         while (stack.Count > 0 && visited.Count < maxNodes)
         {
             var node = stack.Pop();
             if (node == 0 || !visited.Add(node)) continue;
-            if (_mem.Read<byte>(node + _nodeIsNil) != 0) continue;
+            if (!_mem.TryReadInto(node, block) || block[_nodeIsNil] != 0) continue;
 
-            yield return (_mem.Read<uint>(node + _nodeKey), _mem.ReadPointer(node + _nodeValue));
-            stack.Push(_mem.ReadPointer(node + _nodeLeft));
-            stack.Push(_mem.ReadPointer(node + _nodeRight));
+            var left = (nint)BitConverter.ToInt64(block, _nodeLeft);
+            var right = (nint)BitConverter.ToInt64(block, _nodeRight);
+            yield return (BitConverter.ToUInt32(block, _nodeKey), (nint)BitConverter.ToInt64(block, _nodeValue));
+            stack.Push(left);
+            stack.Push(right);
         }
     }
 

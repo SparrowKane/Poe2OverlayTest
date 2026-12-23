@@ -11,7 +11,16 @@ public enum InventoryId
     BodyArmour = 2,
     Weapon = 3,
     Offhand = 4,
+    Helmet = 5,
+    Amulet = 6,
+    Ring1 = 7,
+    Ring2 = 8,
+    Gloves = 9,
+    Boots = 10,
+    Belt = 11,
     Flask = 12,
+    WeaponSwap = 15,
+    OffhandSwap = 16,
     SkillGems = 47,
     InnateSkills = 75,
 }
@@ -140,17 +149,6 @@ public static class ServerDataReader
                         {
                             var text = memory.ReadPointer(row + GameOffsets.Objects.Components.BaseOffsets.DisplayNameOffset);
                             if (text != 0) displayName = memory.ReadUtf16(text, 128);
-                        }
-                        var metaRow = memory.ReadPointer(baseAddr + Layout.Off<GameOffsets.Objects.Components.BaseOffsets>(nameof(GameOffsets.Objects.Components.BaseOffsets.BaseItemTypesRowPtr), 0x18));
-                        if (metaRow != 0)
-                        {
-                            var idPtr = memory.ReadPointer(metaRow);
-                            if (idPtr != 0)
-                            {
-                                var metaId = memory.ReadUtf16(idPtr, 128);
-                                if (metaId.Length == 0) metaId = memory.ReadUtf8(idPtr, 128);
-                                if (metaId.Length > 0) RePoEData.TryGetBaseItem(metaId, out repoe);
-                            }
                         }
                     }
 

@@ -197,6 +197,30 @@
             vertexShaderBlob?.Release();
         }
 
+        /// <summary>Releases everything tied to the Direct3D device. The ImGui context and its windows are kept.</summary>
+        public void ReleaseDeviceObjects()
+        {
+            if (device == null)
+                return;
+
+            Dispose();
+            vertexBuffer = null;
+            indexBuffer = null;
+            deviceContext.Release();
+            device.Release();
+            deviceContext = null;
+            device = null;
+        }
+
+        public void SetDevice(ID3D11Device newDevice, ID3D11DeviceContext newContext)
+        {
+            device = newDevice;
+            deviceContext = newContext;
+            device.AddRef();
+            deviceContext.AddRef();
+            CreateDeviceObjects();
+        }
+
         public void Resize(int width, int height)
         {
             ImGui.GetIO().DisplaySize = new Vector2(width, height);
