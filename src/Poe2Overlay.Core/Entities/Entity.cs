@@ -101,6 +101,8 @@ public sealed class Entity
     public Rarity Rarity => GetComponent<ObjectMagicProperties>()?.Rarity ?? GetComponent<Mods>()?.Rarity ?? Rarity.Normal;
     public bool IsAlive => GetComponent<Life>() is { } life ? life.Health.Current > 0 : true;
     public bool IsHostile => Kind == EntityKind.Monster && GetComponent<Positioned>()?.IsHostile == true;
+    /// <summary>On the <see cref="KnownFriendlies"/> list. False does not mean hostile.</summary>
+    public bool IsKnownFriendly => KnownFriendlies.Contains(Path);
     public bool IsTargetable => GetComponent<Targetable>()?.IsTargetable ?? false;
 
     public override string ToString() => $"{Path} (0x{Address:X}, id {Id})";

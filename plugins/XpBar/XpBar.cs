@@ -108,16 +108,12 @@ public sealed class XpBarPlugin : BaseSettingsPlugin<XpBarSettings>
         var origin = new Vector2(Settings.X.Value, Settings.Y.Value);
         using var hud = Graphics.Hud(origin);
         var player = GameController.LocalPlayer;
-        if (player is null)
-        {
-            Graphics.DrawText($"Waiting: {GameController.Status}", origin, Color.Orange);
-            return;
-        }
+        if (player is null) return;
 
         var (level, current, needed, fraction) = ExperienceTable.Progress(player.Experience);
         var atMax = level >= ExperienceTable.MaxLevel;
 
-        var text = $"Experience  level {level}";
+        var text = "Experience";
         if (atMax) text += "  (max)";
         else
         {

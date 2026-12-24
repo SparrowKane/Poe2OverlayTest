@@ -47,13 +47,17 @@ public sealed class Life : EntityComponent
     public int CurHP => _core.Health.Current;
     public int MaxHP => _core.Health.Total;
     public int ReservedHP => _core.Health.ReservedTotal;
-    public float HPPercentage => _core.Health.Fraction;
+    // As in ExileCore2: life and mana are the share of what is not reserved; energy shield is the share of the total.
+    private static float OfUnreserved(CoreComponents.Vital v) =>
+        v.Total > v.ReservedTotal ? v.Current / (float)(v.Total - v.ReservedTotal) : 0f;
+
+    public float HPPercentage => OfUnreserved(_core.Health);
 
     public int CurMana => _core.Mana.Current;
     public int MaxMana => _core.Mana.Total;
     public int ReservedMana => _core.Mana.ReservedTotal;
-    public float ManaPercentage => _core.Mana.Fraction;
-    public float MPPercentage => _core.Mana.Fraction;
+    public float ManaPercentage => OfUnreserved(_core.Mana);
+    public float MPPercentage => OfUnreserved(_core.Mana);
 
     public int CurES => _core.EnergyShield.Current;
     public int MaxES => _core.EnergyShield.Total;

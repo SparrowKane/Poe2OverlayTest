@@ -103,7 +103,7 @@ public sealed class MapOverlayPlugin : BaseSettingsPlugin<MapOverlaySettings>
         if (!Settings.ShowMonsters.Value) return;
         foreach (var monster in GameController.EntitiesOfKind(EntityKind.Monster))
         {
-            if (monster.Pos is not { } world || !monster.IsAlive) continue;
+            if (monster.Pos is not { } world || !monster.IsAlive || monster.IsKnownFriendly) continue;
             var p = ToScreen(TerrainData.ToGrid(world), monster.GroundPos?.Z ?? playerHeight);
             var dot = monster.Rarity switch
             {

@@ -15,6 +15,8 @@ public sealed class LootHighlighterSettings : ISettings
     public ToggleNode ShowRare { get; set; } = new(true);
     public ToggleNode ShowMagic { get; set; } = new(false);
     public ToggleNode ShowNormal { get; set; } = new(false);
+    [Menu("Show item drop level", "Append the base item's drop level (from RePoE) to each label")]
+    public ToggleNode ShowDropLevel { get; set; } = new(false);
     [Menu("Show distance", "Append distance in world units to each label")]
     public ToggleNode ShowDistance { get; set; } = new(false);
     [Menu("Max distance", "Ignore ground items further away than this (world units)")]
@@ -92,6 +94,8 @@ public sealed class LootHighlighterPlugin : BaseSettingsPlugin<LootHighlighterSe
 
             var stack = item.GetComponent<Stack>()?.Size ?? 0;
             var text = stack > 1 ? $"{name} x{stack}" : name;
+            if (Settings.ShowDropLevel.Value && baseComp?.RePoEItem is { DropLevel: > 0 } info)
+                text += $" (lvl {info.DropLevel})";
             if (Settings.ShowDistance.Value)
                 text += $" ({dist:0})";
 

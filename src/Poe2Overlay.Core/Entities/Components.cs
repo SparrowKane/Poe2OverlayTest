@@ -759,6 +759,23 @@ public sealed class Transitionable : EntityComponent
     public short Flag1 => Read<short>(StateAt);
 }
 
+/// <summary>The icon the game has for this entity on its maps.</summary>
+public sealed class MinimapIcon : EntityComponent
+{
+    private static readonly int RowAt = OffsetOf<MinimapIconOffsets>(nameof(MinimapIconOffsets.IconRowPtr));
+
+    /// <summary>Id from MinimapIcons.dat, e.g. "Waypoint"; empty if it cannot be read.</summary>
+    public string IconName
+    {
+        get
+        {
+            var row = Memory.ReadPointer(Address + RowAt);
+            var name = row == 0 ? 0 : Memory.ReadPointer(row);
+            return name == 0 ? string.Empty : Memory.ReadUtf16(name, 128);
+        }
+    }
+}
+
 /// <summary>Triggerable blockage (closed/open doors, boss gates).</summary>
 public sealed class TriggerableBlockage : EntityComponent
 {

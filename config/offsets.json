@@ -1,6 +1,6 @@
 {
-  "gameVersion": "UNSET",
-  "moduleSize": "UNSET",
+  "gameVersion": "build-20261223-022830",
+  "moduleSize": "0x5406000",
   "processNames": [ "PathOfExile", "PathOfExileSteam", "PathOfExile_x64", "PathOfExile_KG", "PathOfExileEGS" ],
   "signatures": {
     "GameStates": {
@@ -26,7 +26,7 @@
     },
     "InGameState": { "AreaInstance": "0x290" },
     "AreaInstance": {
-      "AreaLevel": "0xCC",
+      "AreaLevel": "0xD0",
       "AreaHash": "0x12C",
       "LocalPlayer": "0x5E8",
       "AwakeEntities": "0x750",

@@ -32,10 +32,13 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
 {
     private const string Header = "time\teffect\tbuffType\tduration\tstacks\tsource\tmonster\trarity\thovered";
     private const int ScanIntervalMs = 250;
+    private const int ScanBudgetMs = 10; // per update; the rest of the monsters wait for the next one
 
     private readonly HashSet<string> _seen = new();
     private string _logPath = "", _dumpPath = "";
     private long _nextScan;
+    private readonly Queue<Entity> _toScan = new();
+    private Task _writes = Task.CompletedTask; // files are written off the update thread, one at a time and in order
     private volatile bool _dumpRequested;
     private int _newThisSession;
     private string _lastNew = "";
@@ -59,6 +62,10 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
         return true;
     }
 
+    public override void AreaChange(int areaChangeCount) => _toScan.Clear();
+
+    public override void OnClose() => _writes.Wait(2000);
+
     public override void Render()
     {
         if (Settings.DumpKey.PressedOnce()) _dumpRequested = true;
@@ -80,19 +87,31 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
             Dump(hovered);
         }
 
+        if (!Settings.LogNearby.Value) _toScan.Clear();
+
         var now = Environment.TickCount64;
-        if (now < _nextScan) return;
-        _nextScan = now + ScanIntervalMs;
-
-        if (Settings.LogHovered.Value && hovered is not null && hovered.Address != player.Address)
-            Scan(hovered, player, isHovered: true);
-
-        if (Settings.LogNearby.Value)
+        if (now >= _nextScan)
         {
-            var range = (float)Settings.NearbyRange.Value;
-            foreach (var monster in GameController.EntityList)
-                if (monster.Kind == EntityKind.Monster && monster.IsValid && monster.DistanceTo(player) <= range)
-                    Scan(monster, player, isHovered: ReferenceEquals(monster, hovered));
+            _nextScan = now + ScanIntervalMs;
+
+            if (Settings.LogHovered.Value && hovered is not null && hovered.Address != player.Address)
+                Scan(hovered, player, isHovered: true);
+
+            // A new round starts only when the last one is finished, so every monster gets its turn.
+            if (Settings.LogNearby.Value && _toScan.Count == 0)
+            {
+                var range = (float)Settings.NearbyRange.Value;
+                foreach (var monster in GameController.EntityList)
+                    if (monster.Kind == EntityKind.Monster && monster.IsValid && monster.DistanceTo(player) <= range)
+                        _toScan.Enqueue(monster);
+            }
+        }
+
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (_toScan.Count > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < ScanBudgetMs)
+        {
+            var monster = _toScan.Dequeue();
+            if (monster.IsValid) Scan(monster, player, isHovered: ReferenceEquals(monster, hovered));
         }
     }
 
@@ -114,12 +133,25 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
         if (fresh is null) return;
 
         _newThisSession += fresh.Count;
-        try
+        Write(_logPath, () =>
         {
             if (!File.Exists(_logPath)) File.AppendAllLines(_logPath, new[] { Header });
             File.AppendAllLines(_logPath, fresh);
-        }
-        catch (Exception ex) { GameController.Log($"[entitybufflog] could not write {_logPath}: {ex.Message}"); }
+        });
+    }
+
+    private void Write(string path, Action write, string? done = null)
+    {
+        var log = GameController;
+        _writes = _writes.ContinueWith(_ =>
+        {
+            try
+            {
+                write();
+                if (done is not null) log.Log(done);
+            }
+            catch (Exception ex) { log.Log($"[entitybufflog] could not write {path}: {ex.Message}"); }
+        }, TaskScheduler.Default);
     }
 
     private void Dump(Entity? entity)
@@ -150,8 +182,8 @@ public sealed class EntityBuffLogPlugin : BaseSettingsPlugin<EntityBuffLogSettin
             }
             else sb.AppendLine("no Stats component");
         }
-        try { File.AppendAllText(_dumpPath, sb.ToString() + Environment.NewLine); GameController.Log($"[entitybufflog] dump written to {_dumpPath}"); }
-        catch (Exception ex) { GameController.Log($"[entitybufflog] could not write {_dumpPath}: {ex.Message}"); }
+        var text = sb.ToString() + Environment.NewLine;
+        Write(_dumpPath, () => File.AppendAllText(_dumpPath, text), $"[entitybufflog] dump written to {_dumpPath}");
     }
 
     private static string Key(string effect, string monster) => effect + "|" + monster;

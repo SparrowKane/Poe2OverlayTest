@@ -146,9 +146,18 @@ public sealed class GameProcess : IDisposable
     public bool TryRead(nint address, Span<byte> destination)
     {
         if (address == 0 || destination.IsEmpty) return false;
-        return NativeMethods.ReadProcessMemory(_handle, address, ref destination[0], destination.Length, out var read)
-               && read == destination.Length;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var ok = NativeMethods.ReadProcessMemory(_handle, address, ref destination[0], destination.Length, out var read)
+                 && read == destination.Length;
+        var ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (ms >= SlowReadMs) SlowRead?.Invoke(ms, destination.Length);
+        return ok;
     }
+
+    private const double SlowReadMs = 20;
+
+    /// <summary>Told about a single memory read that took 20 ms or more: its time and size in bytes.</summary>
+    public Action<double, int>? SlowRead { get; set; }
 
     /// <summary>Whether the whole range is committed, writable memory right now. Changes nothing.</summary>
     public WriteResult CheckWrite(nint address, int length) =>

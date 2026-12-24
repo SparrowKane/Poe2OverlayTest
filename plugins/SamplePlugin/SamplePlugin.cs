@@ -7,7 +7,7 @@ public sealed class SamplePluginSettings : ISettings
 {
     public ToggleNode Enable { get; set; } = new(false);
 
-    [Menu("Show area info", "Display area level, hash, and entity counts.")]
+    [Menu("Show area info", "Display area name, level, hash, and entity counts.")]
     public ToggleNode ShowAreaInfo { get; set; } = new(true);
 
     [Menu("Panel X", "Horizontal position in pixels.")]
@@ -22,11 +22,11 @@ public sealed class SamplePluginSettings : ISettings
 
 /// <summary>
 /// Read-only status panel: character name and level, life / mana / energy shield bars,
-/// the current area level and hash, and how many entities the game has loaded.
+/// the current area name, level and hash, and how many entities the game has loaded.
 /// </summary>
 public sealed class SamplePlugin : BaseSettingsPlugin<SamplePluginSettings>
 {
-    private sealed record Snapshot(AreaSummary? Area, int Awake, int Sleeping);
+    private sealed record Snapshot(AreaSummary? Area, string AreaName, int Awake, int Sleeping);
 
     private volatile Snapshot? _snapshot;
     private long _nextReadAt;
@@ -45,7 +45,7 @@ public sealed class SamplePlugin : BaseSettingsPlugin<SamplePluginSettings>
         {
             var area = GameController.Reader.ReadAreaSummary();
             var (awake, sleeping) = area is null ? (0, 0) : GameController.Reader.ReadEntityCounts();
-            _snapshot = new Snapshot(area, awake, sleeping);
+            _snapshot = new Snapshot(area, GameController.WorldArea?.Name ?? "", awake, sleeping);
         }
         catch
         {
@@ -81,7 +81,8 @@ public sealed class SamplePlugin : BaseSettingsPlugin<SamplePluginSettings>
         var snap = _snapshot;
         if (snap?.Area is { } area)
         {
-            Graphics.DrawText($"Area level {area.Level}   hash 0x{area.Hash:X}", x, y, 0xFFCCCCCC);
+            var name = snap.AreaName.Length > 0 ? $"{snap.AreaName}   " : "";
+            Graphics.DrawText($"{name}Area level {area.Level}   hash 0x{area.Hash:X}", x, y, 0xFFCCCCCC);
             y += 20;
             Graphics.DrawText($"Entities: {snap.Awake} awake, {snap.Sleeping} sleeping", x, y, 0xFFCCCCCC);
         }

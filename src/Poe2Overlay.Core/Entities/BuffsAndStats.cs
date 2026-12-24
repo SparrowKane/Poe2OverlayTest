@@ -174,7 +174,7 @@ public static class StatNames
 
 /// <summary>
 /// Stat values of an entity: two lists, one changed by items and one by buffs and actions (GH2's layout). Values are
-/// keyed by the stat's row index in Stats.dat; see <see cref="StatNames"/> for names. Each property reads the lists again.
+/// keyed by the stat's row index in Stats.dat plus 1; see <see cref="StatNames"/> for names. Each property reads the lists again.
 /// </summary>
 public sealed class Stats : EntityComponent
 {

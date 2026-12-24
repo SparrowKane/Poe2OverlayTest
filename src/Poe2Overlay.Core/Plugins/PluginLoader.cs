@@ -232,16 +232,7 @@ public sealed class PluginLoader
                 }
 
                 foreach (var type in asm.GetTypes().Where(t => typeof(IPlugin).IsAssignableFrom(t) && !t.IsAbstract))
-                {
-                    var plugin = (IPlugin)Activator.CreateInstance(type)!;
-                    var caps = (plugin as IPluginMetadata)?.Capabilities ?? PluginCapabilities.None;
-                    var pluginContext = CreatePluginContext(context, plugin.Name, caps,
-                        Path.GetDirectoryName(Path.GetFullPath(dll)));
-                    plugin.Initialize(pluginContext);
-                    nextPlugins.Add(plugin);
-                    var meta = plugin is IPluginMetadata m ? $" v{m.Version} [{m.ApiKind}] caps={m.Capabilities}" : "";
-                    context.Log($"Loaded plugin: {plugin.Name}{meta}");
-                }
+                    LoadPlugin(type, dll, context, nextPlugins);
             }
             catch (Exception ex)
             {
@@ -253,6 +244,31 @@ public sealed class PluginLoader
             }
         }
         _plugins = nextPlugins;
+    }
+
+    // Each type has its own error handling, so one plugin that fails does not hide the others in the same DLL.
+    private static void LoadPlugin(Type type, string dll, PluginContext context, List<IPlugin> loaded)
+    {
+        IPlugin? plugin = null;
+        try
+        {
+            plugin = (IPlugin)Activator.CreateInstance(type)!;
+            var caps = (plugin as IPluginMetadata)?.Capabilities ?? PluginCapabilities.None;
+            var pluginContext = CreatePluginContext(context, plugin.Name, caps,
+                Path.GetDirectoryName(Path.GetFullPath(dll)));
+            plugin.Initialize(pluginContext);
+            loaded.Add(plugin);
+            var meta = plugin is IPluginMetadata m ? $" v{m.Version} [{m.ApiKind}] caps={m.Capabilities}" : "";
+            context.Log($"Loaded plugin: {plugin.Name}{meta}");
+        }
+        catch (Exception ex)
+        {
+            var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+            context.Log($"Failed to load {type.Name} from {Path.GetFileName(dll)}: {cause.Message}");
+            // It may have subscribed to events or started work before it failed.
+            try { plugin?.Shutdown(); }
+            catch (Exception closing) { context.Log($"[plugin] {type.Name} also failed to close: {closing.Message}"); }
+        }
     }
 
     // A faulty plugin is skipped for that call and the others keep running, but the fault is no longer silent:

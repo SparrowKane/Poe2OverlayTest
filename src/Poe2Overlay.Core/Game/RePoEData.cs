@@ -25,7 +25,9 @@ public sealed record RePoEBaseItem(
     int ChargesMax = 0,
     int ChargesPerUse = 0,
     int DurationMs = 0,
-    IReadOnlyList<string>? SkillsGranted = null);
+    IReadOnlyList<string>? SkillsGranted = null,
+    int LifePerUse = 0,
+    int ManaPerUse = 0);
 
 public sealed record RePoEBuff(
     string Id,
@@ -201,14 +203,16 @@ public static class RePoEData
                 var el = prop.Value;
                 if (el.ValueKind != JsonValueKind.Object) continue;
                 var id = prop.Name;
-                int stackSize = 0, stackTab = 0, chargesMax = 0, chargesPerUse = 0, durationMs = 0;
+                int stackSize = 0, stackTab = 0, chargesMax = 0, chargesPerUse = 0, durationMs = 0, life = 0, mana = 0;
                 if (el.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object)
                 {
                     stackSize = GetInt(props, "stack_size");
                     stackTab = GetInt(props, "stack_size_currency_tab");
                     chargesMax = GetInt(props, "charges_max");
                     chargesPerUse = GetInt(props, "charges_per_use");
-                    durationMs = GetInt(props, "duration");
+                    durationMs = GetInt(props, "duration"); // flasks: tenths of a second, despite the name
+                    life = GetInt(props, "life_per_use");
+                    mana = GetInt(props, "mana_per_use");
                 }
                 var item = new RePoEBaseItem(
                     Id: id,
@@ -224,7 +228,9 @@ public static class RePoEData
                     ChargesMax: chargesMax,
                     ChargesPerUse: chargesPerUse,
                     DurationMs: durationMs,
-                    SkillsGranted: GetStringArray(el, "skills_granted"));
+                    SkillsGranted: GetStringArray(el, "skills_granted"),
+                    LifePerUse: life,
+                    ManaPerUse: mana);
                 dict[id] = item;
                 if (!string.IsNullOrEmpty(item.Name))
                     byName.TryAdd(item.Name, item);

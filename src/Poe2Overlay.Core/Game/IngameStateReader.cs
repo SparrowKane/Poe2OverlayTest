@@ -17,6 +17,8 @@ public static class UiNames
     public const string GemCutting = "GemCutting";
     public const string SupportGemCutting = "SupportGemCutting";
     public const string WorldMap = "WorldMap";
+    /// <summary>The checkpoint travel screen. The large map stays open underneath it.</summary>
+    public const string WorldTravelMap = "WorldTravelMap";
     public const string GenericItemContainer = "GenericItemContainer";
     public const string MapParent = "MapParent";
     public const string MiniMap = "MiniMap";
@@ -53,7 +55,9 @@ public sealed record IngameStateSnapshot(
     public UiElementInfo? Get(string uiName) => Ui.GetValueOrDefault(uiName);
 
     /// <summary>True when the named panel exists and is visible (for example <see cref="UiNames.PassiveTree"/>).</summary>
-    public bool IsOpen(string uiName) => Ui.TryGetValue(uiName, out var element) && element.IsVisible;
+    public bool IsOpen(string uiName) => Ui.TryGetValue(uiName, out var element) && element.IsVisible &&
+        // The chat element stays visible; the game sets this flag while the chat box has focus (from GameHelper2).
+        (uiName != UiNames.Chat || (element.Flags & 0x40000) != 0);
 
     /// <summary>
     /// Projects a world position (entity Position / GroundPosition) to overlay pixels; null when there is no camera or the
@@ -196,6 +200,9 @@ public sealed class IngameStateReader
         }
 
         foreach (var (name, offset) in UiRoots) Add(name, _mem.ReadPointer(gameUi + offset));
+
+        // Found by position (GameUi child 65, seen opening in game on 2026-12-24); it can move after a patch.
+        if (_ui.ReadChildByPath(gameUi, 65) is { } travel) result[UiNames.WorldTravelMap] = travel;
 
         // The mini map and the large map are the first two (cached) children of the map parent element.
         if (result.TryGetValue(UiNames.MapParent, out var mapParent))

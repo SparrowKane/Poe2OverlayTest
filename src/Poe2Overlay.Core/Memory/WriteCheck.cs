@@ -20,6 +20,8 @@ public enum WriteResult
     UnexpectedValue,
     /// <summary>Windows refused the write or wrote only part of it.</summary>
     Failed,
+    /// <summary>The input limit is used up, or input is not being counted.</summary>
+    Limited,
 }
 
 /// <summary>One run of pages with the same state and protection (from VirtualQueryEx).</summary>

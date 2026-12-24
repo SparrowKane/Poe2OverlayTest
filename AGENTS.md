@@ -6,11 +6,17 @@ This folder is the project root. See `README.md` for how the project works.
 `docs/verify-history.txt`.** It holds the results of the console's `verify` command; the latest run with no failures
 is the known good state. After such a change, ask for a new `verify` run in game and compare.
 
+## Starting a session
+
+Read `docs/handoff.md` first. Its "Next task" section says what the owner chose to work on next, and
+`docs/later.md` holds reminders to raise.
+
 ## How to deliver work
 
 Follow these in every session, with any AI assistant or helper.
 
-- Do not build or test, and do not say that you can't. The owner does all building and testing locally.
+- Do not build or test. The owner does all building and testing locally, so do not say that you can't, or that a
+  change is untested or not built.
 - Send changed and new files as a zip that keeps their paths from the project root, so it can be
   extracted over the local copy. Include only those files.
 - Do not push to GitHub. The owner updates the local copy and uploads it manually.
@@ -29,6 +35,19 @@ Follow these in every session, with any AI assistant or helper.
   editing, to avoid data loss or mismatched files. If you cannot see the local copy, ask for those files.
 - Update `docs/handoff.md` and include it in every zip. Keep it short: replace old entries instead of
   building up a history.
+
+## Files from the built copy
+
+The owner sends the source or pre-built project. Building and running happen in a different folder, so files that are
+created or updated there are usually missing or out of date in what you receive. Ask for the current file before
+relying on it, whenever the task needs it:
+
+- `docs/verify-history.txt`: always ask for it before using it, as described at the top of this file.
+- `config/offsets.json`: after a `stamp` run, the built copy may hold newer values.
+- Logs and dumps in `data/`: `crash.log`, `performance.log`, `EntityBuffs.txt`, `EntityDump.txt`,
+  `EntityOverlay.diagnostics.txt` and the `BuffList.*.txt` files.
+- Settings and saved state in `data/`: `settings/`, `plugin-storage/`, `BuffList.json`.
+- Downloaded data: `data/repoe/`.
 
 ## Plugins that write memory
 
@@ -52,14 +71,34 @@ Every new or changed plugin drawing must scale with the game window (see "Window
 - Multiply by `HudScale.Ratio` any pixel value that no scope covers (line thickness, offsets), and anything passed to
   ImGui directly as a size, position or draw-list call.
 
+## Temporary testing plugins
+
+`docs/temporary-plugins.md` lists the "Temporary Testing Plugins", what each one does, and what is marked for removal.
+The aim is that no two plugins do or draw the same thing.
+
+- The group is the plugins that existed on 2026-12-23. "Temporary" describes their status for now. Do not add to the
+  group, or take a plugin out of it, unless the owner says so.
+- Each function lives on the one plugin best suited to it. Another plugin keeps a copy only when it needs it to work.
+- Before creating a plugin, or adapting one from another source, check the list for functions it shares.
+- Where there are shared functions, compare the two sources and write a new hybrid plugin from both.
+- When a hybrid plugin covers a temporary plugin's function, add that function to the "To remove" table. If other
+  plugins cover all of the temporary plugin's functions, so it is no longer of use, mark the whole plugin.
+- Include the updated list in the zip.
+
 ## Things to come back to
 
 Whenever the owner mentions returning to something later, add it to `docs/later.md` and include that file in
 the zip. Remove an entry only when it is done or the owner drops it.
+New ideas the owner wants to keep for later go under "Ideas" in that file.
 
 ## Ground rules
 
+- Finish the shared input sender and the Input Limiter plugin before starting work on any plugin that may send input
+  to, or otherwise act on, the game (see `docs/later.md`). Every such interaction, memory writes by plugins included,
+  goes through that sender and counts towards its limit. The owner's own key presses and mouse clicks count too.
 - `Poe2Overlay` is the root folder.
+- The repository is public only until the program is finished; then it and its files will not be public.
+  `data/targets.json` is in it for reference only for now.
 - Do not remove write access from the program.
 - Ignore account ban risks. Assume all work is done on throwaway accounts.
 
@@ -77,3 +116,7 @@ Use these for useful information whenever possible:
 - ExileCore2: https://github.com/exCore2/ExileCore2
 - PoE2DB: https://poe2db.tw/us/
 - Path of Exile 2 wiki: https://www.poe2wiki.net/
+- Official patch notes: https://pathofexile2.com/community/patch-notes/new (needs JavaScript; if it cannot be read,
+  search the web or ask the owner to paste the notes)
+- Maxroll news, patch notes and general game information: https://maxroll.gg/poe2/category/news (direct page reads
+  are refused; find its articles with web search)

@@ -7,7 +7,7 @@ using Poe2Overlay.Core.Offsets;
 
 namespace Poe2Overlay.Core.Plugins;
 
-/// <summary>Context handed to plugins. <see cref="Memory"/> can read and write; there is deliberately no input API.</summary>
+/// <summary>Context handed to plugins. <see cref="Memory"/> can read and write; input goes through <see cref="Poe2Overlay.Core.Interaction.InputControl"/>.</summary>
 public sealed class PluginContext
 {
     public required MemoryReader Memory { get; init; }

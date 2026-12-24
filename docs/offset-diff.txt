@@ -1,0 +1,14 @@
+﻿Offset comparison, 2026-12-24 01:48
+Local fields: 348
+
+== Gordin/GameHelper2 ==
+Upstream fields: 267
+Changed (0):
+Only upstream (0):
+
+== MordWraith/Gamehelper ==
+Upstream fields: 267
+Changed (0):
+Only upstream (0):
+
+Signature patterns and config/offsets.json are not compared.

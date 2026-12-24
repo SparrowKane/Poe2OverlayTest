@@ -3,6 +3,7 @@ using GameOffsets.Objects.FilesStructures;
 using Poe2Overlay.Core.Api;
 using Poe2Overlay.Core.Diagnostics;
 using Poe2Overlay.Core.Game;
+using Poe2Overlay.Core.Interaction;
 using Poe2Overlay.Core.Memory;
 using Poe2Overlay.Core.Offsets;
 using Poe2Overlay.Core.Plugins;
@@ -287,6 +288,34 @@ loader.ResetAllFaults();
 Check("ResetAllFaults re-enables disabled plugins", !loader.IsDisabled(faulty));
 Check("GetMetadata returns IPluginMetadata", PluginLoader.GetMetadata(faulty)?.ApiKind == PluginApiKind.Core);
 
+var loadRoot = Path.Combine(Path.GetTempPath(), $"poe2overlay_load_{Guid.NewGuid():N}");
+var loadPlugins = Path.Combine(loadRoot, "plugins");
+Directory.CreateDirectory(loadPlugins);
+try
+{
+    var ownDll = typeof(FailingInitPlugin).Assembly.Location;
+    File.Copy(ownDll, Path.Combine(loadPlugins, Path.GetFileName(ownDll)));
+    var partialLoader = new PluginLoader();
+    partialLoader.LoadFromCollectible(loadPlugins, new PluginContext
+    {
+        Memory = null!,
+        Offsets = null!,
+        Player = null!,
+        Game = null!,
+        DataDirectory = loadRoot,
+        Log = _ => { },
+    });
+    var names = partialLoader.Plugins.Select(p => p.Name).ToList();
+    Check("A plugin that fails to start does not stop the others in its DLL",
+        names.Contains("FaultyTestPlugin") && !names.Contains("FailingInitTestPlugin"));
+    Check("A plugin that fails to start is closed", File.Exists(Path.Combine(loadRoot, "failed-init-closed.txt")));
+    partialLoader.ShutdownAll();
+}
+finally
+{
+    Directory.Delete(loadRoot, recursive: true);
+}
+
 var renderLoader = new PluginLoader();
 var renderFaulty = new RenderFaultPlugin();
 ((List<IPlugin>)field.GetValue(renderLoader)!).Add(renderFaulty);
@@ -383,6 +412,31 @@ try
     var restored = SettingsStore.Load<SampleSettings>(bakPath);
     Check("SettingsStore restores from .bak on corrupt JSON", restored.MaxRange.Value == 77);
 
+    var heldPath = Path.Combine(storeTemp, "HeldDuringSave.json");
+    var held = new SampleSettings();
+    SettingsStore.Save(held, heldPath);
+    SettingsStore.Flush();
+    var holder = new FileStream(heldPath, FileMode.Open, FileAccess.Read, FileShare.None);
+    var release = Task.Run(() => { Thread.Sleep(200); holder.Dispose(); });
+    held.MaxRange.Value = 55;
+    SettingsStore.Save(held, heldPath);
+    SettingsStore.Flush();
+    release.Wait();
+    Check("SettingsStore retries a save while the file is briefly held",
+        SettingsStore.Load<SampleSettings>(heldPath).MaxRange.Value == 55);
+
+    var interruptedPath = Path.Combine(storeTemp, "Interrupted.json");
+    File.WriteAllText(interruptedPath + ".bak", "{ \"MaxRange\": 21 }");
+    File.WriteAllText(interruptedPath + ".tmp", "{ \"MaxRange\": 22 }");
+    Check("SettingsStore recovers the newest copy after an interrupted save",
+        SettingsStore.Load<SampleSettings>(interruptedPath).MaxRange.Value == 22);
+    File.WriteAllText(interruptedPath + ".tmp", "{ cut off");
+    Check("SettingsStore falls back to .bak when the newest copy is cut off",
+        SettingsStore.Load<SampleSettings>(interruptedPath).MaxRange.Value == 21);
+    File.Delete(interruptedPath + ".tmp");
+    Check("SettingsStore does not bring back a deleted settings file from .bak",
+        SettingsStore.Load<SampleSettings>(interruptedPath).MaxRange.Value == 10);
+
     var combined = Poe2Overlay.Core.Entities.Components.Stats.Combine(
         new Dictionary<int, int> { [1] = 583, [2] = 7 }, new Dictionary<int, int> { [1] = 583, [3] = 4 });
     Check("Stats in both lists are not added twice", combined.Count == 3 && combined[1] == 583 && combined[2] == 7 && combined[3] == 4);
@@ -478,6 +532,11 @@ else
     Console.WriteLine("  [SKIP] Host Release plugins directory not found for compat resolution check.");
 }
 
+Check("A known friendly is matched with and without a level suffix",
+    Poe2Overlay.Core.Entities.KnownFriendlies.Contains("Metadata/Monsters/X/RavenousSwarmPlayerSummoned") &&
+    Poe2Overlay.Core.Entities.KnownFriendlies.Contains("Metadata/Monsters/X/RavenousSwarmPlayerSummoned@12"));
+Check("Other monsters are not known friendlies", !Poe2Overlay.Core.Entities.KnownFriendlies.Contains("Metadata/Monsters/X/RavenousSwarm@12"));
+
 var watch = new AreaWatch();
 Check("AreaWatch waits while no area can be read", !watch.Update(5, 0, 0));
 Check("AreaWatch reports the first readable area once", watch.Update(5, 0x1000, 7) && !watch.Update(5, 0x1000, 7));
@@ -555,6 +614,35 @@ using (var self = OperatingSystem.IsWindows() ? GameProcess.Attach(System.Diagno
         }
         finally { Marshal.FreeHGlobal(block); }
     }
+}
+
+Console.WriteLine("=== Input limiter ===");
+{
+    var limiter = new ActionLimiter();
+    var plugins = Enumerable.Range(0, 20).Count(_ => limiter.TryPluginAction(1000));
+    Check("Plugins leave the reserve free", plugins == 8);
+    Check("The owner is not refused", Enumerable.Range(0, 5).All(_ => limiter.TryOwnerAction(1000)));
+    Check("The limit frees up after a second", limiter.TryPluginAction(2000));
+    Check("Plugins are blamed for their burst", limiter.Diagnose(2000).Cause == KickCause.Plugins);
+
+    var clicks = new ActionLimiter();
+    for (var i = 0; i < 12; i++) clicks.TryOwnerAction(1000 + i * 50);
+    Check("The owner is blamed for fast clicking", clicks.Diagnose(2000) == new KickDiagnosis(KickCause.Owner, 12, 0));
+    Check("Old actions blame nobody", clicks.Diagnose(20_000).Cause == KickCause.Unknown);
+    clicks.StartTemporaryLimit(3000, 30_000);
+    Check("The temporary limit holds the owner back", Enumerable.Range(0, 9).Count(_ => clicks.TryOwnerAction(3000)) == 5);
+    Check("The temporary limit ends", Enumerable.Range(0, 9).All(_ => clicks.TryOwnerAction(34_000)));
+
+    var path = Path.Combine(Path.GetTempPath(), "poe2overlay-client-" + Guid.NewGuid().ToString("N") + ".txt");
+    const string kick = "2026/12/24 10:00:00 1 a [INFO Client 1] Abnormal disconnect: You have been kicked for performing too many actions too fast.\n";
+    File.WriteAllText(path, kick);
+    var watcher = new KickLogWatcher(path);
+    Check("An old kick is ignored", !watcher.Poll());
+    File.AppendAllText(path, "2026/12/24 10:00:01 1 a [INFO Client 1] #Someone: Abnormal disconnect: You have been kicked for performing too many actions too fast.\n");
+    Check("The words in chat are ignored", !watcher.Poll());
+    File.AppendAllText(path, kick);
+    Check("A new kick is seen once", watcher.Poll() && !watcher.Poll());
+    File.Delete(path);
 }
 
 Console.WriteLine("=== Gear change tracking ===");
@@ -647,6 +735,17 @@ sealed class NullCanvas : IOverlayCanvas
     public void Rect(float x, float y, float w, float h, uint colorArgb, bool filled = false) { }
     public void Line(float x1, float y1, float x2, float y2, uint colorArgb, float thickness = 1f) { }
     public System.Numerics.Vector2 MeasureText(string text) => System.Numerics.Vector2.Zero;
+}
+
+// Declared before the other test plugins, so loading them shows that its failure does not stop them.
+sealed class FailingInitPlugin : IPlugin
+{
+    private string? _data;
+    public string Name => "FailingInitTestPlugin";
+    public void Initialize(PluginContext context) { _data = context.DataDirectory; throw new InvalidOperationException("init-boom"); }
+    public void Tick() { }
+    public void Render(IOverlayCanvas canvas) { }
+    public void Shutdown() { if (_data is not null) File.WriteAllText(Path.Combine(_data, "failed-init-closed.txt"), ""); }
 }
 
 sealed class FaultyPlugin : IPlugin, IPluginMetadata

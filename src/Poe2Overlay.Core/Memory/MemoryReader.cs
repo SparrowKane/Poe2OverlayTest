@@ -14,6 +14,15 @@ public sealed class MemoryReader
     private readonly GameProcess _game;
     public MemoryReader(GameProcess game) => _game = game;
 
+    private Func<bool>? _writeGate;
+
+    /// <summary>Makes every write ask first, so it counts towards the input limit. Can be set once.</summary>
+    public void SetWriteGate(Func<bool> gate)
+    {
+        if (_writeGate is not null) throw new InvalidOperationException("The write gate is already set.");
+        _writeGate = gate;
+    }
+
     public T Read<T>(nint address) where T : unmanaged
     {
         Span<byte> buf = stackalloc byte[Unsafe.SizeOf<T>()];
@@ -38,6 +47,7 @@ public sealed class MemoryReader
             if (!expect(Unsafe.ReadUnaligned<T>(ref current[0]))) return WriteResult.UnexpectedValue;
         }
         if (resolve() != address) return WriteResult.AddressChanged;
+        if (_writeGate?.Invoke() == false) return WriteResult.Limited;
         return _game.TryWrite(address, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
     }
 
@@ -47,6 +57,7 @@ public sealed class MemoryReader
         var address = resolve();
         if (address == 0) return WriteResult.BadAddress;
         if (resolve() != address) return WriteResult.AddressChanged;
+        if (_writeGate?.Invoke() == false) return WriteResult.Limited;
         return _game.TryWrite(address, bytes);
     }
 

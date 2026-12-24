@@ -24,6 +24,7 @@ public sealed class WorldArea
     public bool HasWaypoint { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
     public bool IsKnown => Id.Length > 0;
+    public bool IsHideout => Id.StartsWith("Hideout", StringComparison.Ordinal);
 }
 
 /// <summary>The current area as given to <c>AreaChange(AreaInstance)</c>. A snapshot taken at the moment of the area change.</summary>
@@ -66,8 +67,11 @@ public sealed class AreaInstance
 
     public WorldArea Area { get; }
 
-    /// <summary>True when the area's WorldAreas.dat entry marks it as a town.</summary>
-    public bool IsPeaceful => Area.IsTown;
+    public bool IsTown => Area.IsTown;
+    public bool IsHideout => Area.IsHideout;
+
+    /// <summary>True in a town or a hideout, as in ExileCore2.</summary>
+    public bool IsPeaceful => IsTown || IsHideout;
 }
 
 /// <summary>

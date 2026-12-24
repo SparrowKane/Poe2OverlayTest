@@ -24,6 +24,9 @@ public sealed class TerrainData
         BytesPerRow = bytesPerRow;
     }
 
+    /// <summary>Centre of every tile (grid units), by the path of the tile's file.</summary>
+    public IReadOnlyDictionary<string, List<Vector2>> Tiles { get; init; } = new Dictionary<string, List<Vector2>>();
+
     // GH2's names.
     public byte[] GridWalkableData { get; }
     public int BytesPerRow { get; }
@@ -118,6 +121,25 @@ internal static class TerrainReader
         if (data is null) { status = "could not read the walkable data"; return null; }
         var heights = TerrainHeights.Read(memory, game, t, out var heightStatus);
         status = "ok";
-        return new TerrainData(data, bytesPerRow, heights, heightStatus);
+        return new TerrainData(data, bytesPerRow, heights, heightStatus)
+        { Tiles = ReadTiles(memory, (nint)t.TileDetailsPtr.First, (int)tilesX, (int)tilesY) };
+    }
+
+    private static Dictionary<string, List<Vector2>> ReadTiles(MemoryReader memory, nint first, int tilesX, int tilesY)
+    {
+        var tiles = new Dictionary<string, List<Vector2>>();
+        var raw = memory.ReadBytes(first, tilesX * tilesY * TileSize);
+        if (raw is null) return tiles;
+        var names = new Dictionary<nint, string>(); // many tiles share a file
+        for (var i = 0; i < tilesX * tilesY; i++)
+        {
+            var file = (nint)BitConverter.ToInt64(raw, i * TileSize + 8); // TileStructure.TgtFilePtr
+            if (file == 0) continue;
+            if (!names.TryGetValue(file, out var name)) names[file] = name = memory.ReadStdWString(file + 8); // TgtPath
+            if (name.Length == 0) continue;
+            if (!tiles.TryGetValue(name, out var cells)) tiles[name] = cells = new();
+            cells.Add(new((i % tilesX + 0.5f) * 23, (i / tilesX + 0.5f) * 23));
+        }
+        return tiles;
     }
 }

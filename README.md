@@ -41,7 +41,7 @@ at once, which `plugins/GrantedSkillsOverlay` draws as a panel.
 `GameController.EntityList` gives `Entity` objects (path, id, `Pos`, `Kind`, `Rarity`, `IsAlive`, `DistanceTo`) and
 `GameController.Player` is the local player as an `Entity`. Components are typed wrappers found with `GetComponent<T>()`
 (`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`,
-`WorldItem`, `Stack`, `Charges`, `Shrine`, `RenderItem`, `StateMachine`, `Actor`, `Transitionable`, `TriggerableBlockage`, `Monolith`); the class name is the
+`WorldItem`, `Stack`, `Charges`, `Shrine`, `RenderItem`, `StateMachine`, `Actor`, `Transitionable`, `TriggerableBlockage`, `Monolith`, `MinimapIcon`); the class name is the
 game's component name, and values are read live through the GameOffsets structs, so fixing a struct fixes every plugin.
 `EntityKind` includes `Player`, `Monster`, `Npc`, `WorldItem`, `Chest`, `Terrain`, `Portal`, `Shrine`, and `AreaTransition`.
 `GameController.ServerData` gives a lazy snapshot of the local player's `ServerDataStructure` and `PlayerInventories` (including `Base`, RePoE metadata, `Stack`, and `Charges` for flasks).
@@ -52,12 +52,33 @@ the character. Turn it off in the menu once you have checked it.
 `GameController.LargeMap` gives the open map's centre and grid-to-pixel scale; `plugins/MapOverlay` draws the walls
 The walls are built in the background, so they can appear a moment after loading.
 and monsters on it. `TerrainData.HeightAt(x, y)` gives ground height.
+
+`plugins/AreaMap` ("Area map") draws the walls and monsters too, plus markers on the large map for players, NPCs,
+chests, shrines, exits and anything else the game has an icon for. Things that stay put are remembered after they go out
+of range, until the area changes. Where the game has its own icon, only the label is added until the thing is out of
+range. A shrine or other game icon that stops being targetable is treated as used and dropped, and one whose icon changes
+loses its label. Checkpoints are diamonds (blue once activated; grey before), labelled only while not active. Other labels show at any distance until the
+thing is used. Exits are labelled with the area they lead to when it can be read, until
+they have been on screen in that area instance. With a `data/targets.json` in Radar's format, the places it names by
+tile file are shown across the whole map from the start. Nothing is drawn over the checkpoint travel screen. Changes to shrines and game icons, transition destinations and
+spirits are recorded in
+`data/AreaMap.log`. Ordinary chests are off by
+default. Turn Map overlay off while using it, or walls are drawn twice.
+
+Area map also draws walkable routes on the large map: "Lines to zone transitions" (exits found so far, or named in
+`data/targets.json`) and "Paths to named places", where "Named place" picks one or all. "Also draw paths in the world"
+shows the nearby part on the ground. Each destination has its own line colour, also used for its marker and label. Routes are recalculated as you move; an unreachable place gets no line.
+
 To add a component: write `public sealed class Foo : EntityComponent` in `Entities/Components.cs`. `plugins/MonsterOverlay` is the example.
+
+`Entity.IsKnownFriendly` marks entities on the `KnownFriendlies` list (`Entities/KnownFriendlies.cs`), currently the
+Ravenous Swarm. They stay in the entity list, but Monster overlay (bars, names, counts, alerts) and Map overlay leave
+them out.
 
 `Buffs.StatusEffects` lists an entity's effects (name, time left, charges, source id, flask slot), enriched with RePoE display name/description/category when `data/repoe/buffs.json` is loaded; `HasBuff(name)` and `GetBuff(name)` are shortcuts.
 `Stats` holds the (key, value) pairs the game keeps for an entity: `StatsChangedByItems`, `StatsChangedByBuffsAndActions`, `AllStats`, `GetValue`, `GetNamedStats`. `AllStats` and `GetValue` give one value per key (buffs/actions first, then items); the two lists repeat each other, so they are never added.
 `Base` exposes `RePoEItem` and `DisplayName` (live name with RePoE fallback).
-Keys are Stats.dat row indexes and the process has no names for them, so to look stats up by id put a JSON object such as
+Keys are Stats.dat row indexes plus 1 and the process has no names for them, so to look stats up by id put a JSON object such as
 `{"1234": "base_maximum_life"}` in `data/stat_names.json`; without it everything still works by number.
 
 ## How it finds your character
@@ -74,7 +95,7 @@ All game-specific numbers live in `config/offsets.json`; after a patch you edit 
 MSVC container layouts that are not game-specific (std::wstring) live in code.
 
 ## Writing a plugin (ExileCore-style API)
-Derive from `BaseSettingsPlugin<TSettings>` (see `plugins/ApiDemo`). `TSettings` implements `ISettings` and declares setting nodes
+Derive from `BaseSettingsPlugin<TSettings>` (see `plugins/MonsterOverlay`). `TSettings` implements `ISettings` and declares setting nodes
 (`ToggleNode`, `RangeNode<T>`, `ColorNode`, `HotkeyNode`, `TextNode`, `ListNode`, `ButtonNode`). Override `Initialise`, `Tick` (tick thread),
 `Render` (UI thread, draw only), `AreaChange`, `DrawSettings`, `OnClose`. Use `GameController` for game data and `Graphics` for drawing; ImGui.NET
 is referenced by Core, so `ImGui.*` is available in plugins while `Graphics.SupportsImGui` is true. Settings live in `data/settings/<PluginName>.json`.
@@ -94,14 +115,14 @@ attributes in `ExileCore2.Shared.Attributes` (`MenuAttribute`, `SubmenuAttribute
 and typed component wrappers in `ExileCore2.PoEMemory.Components` (`Life`, `Render`, `Positioned`, `Targetable`, `Chest`, `ObjectMagicProperties`, `Mods`, `Player`, `Base`, `Buffs`, `Stats`, `WorldItem`, `Stack`, `Charges`, `Shrine`, `RenderItem`, `StateMachine`, `Actor`, `Transitionable`, `TriggerableBlockage`, `Monolith`).
 Thin shims for `ExileCore2.Graphics`, `ExileCore2.Input`, and live UI tree reading via `ExileCore2.PoEMemory.Element` (`IngameUi.GetElement(name)`) are also included.
 `AreaInstance.Area` (`Id`, `Name`, `Act`, `AreaLevel`, `IsTown`, `HasWaypoint`, `IsPeaceful`, `Tags`) is read defensively from `WorldAreas.dat` via `WorldAreaReader` and enriched from `RePoEData` when loaded; if the patch offsets do not validate, `IsKnown` stays false.
-`AreaInstance.Area.Id` / `Name` are empty and `IsPeaceful` is false until WorldAreas.dat is read.
+`AreaInstance.Area.Id` / `Name` are empty and `IsPeaceful` is false until WorldAreas.dat is read. As in ExileCore2, `IsPeaceful` is true in towns and hideouts, and `Life.HPPercentage` and `MPPercentage` are fractions of the unreserved amount.
 Any settings class works with Core's base class if it has a public `ToggleNode Enable` property, so `ISettings` is no longer required there.
 
 ## Porting GameHelper2 plugins (compatibility layer)
 `src/Poe2Overlay.Compat.GameHelper2` provides a source-compatibility layer for MordWraith/Gordin GameHelper2 plugins on top of Core:
 `GameHelper.Plugin.IPSettings`, `GameHelper.Plugin.PCore<TSettings>` (`OnEnable`, `OnDisable`, `DrawUI`, `DrawSettings`, `DllDirectory`, `Core`),
 and `GameHelper.RemoteObjects` (`GameHelperCore` with `GetLocalPlayerLife`/`GetLocalPlayerBuffs`/`GetLocalPlayerStats`/`GetLocalPlayerNamedStats`/`GetLocalPlayerActor`/`GetLocalPlayerPlayer` and RePoE lookups, `GameStates`, `InGameStateObject` with `HoveredEntity`/`IsUiOpen`/`GameUi` (`ImportantUiElements` + live `UiElement`), `AreaInstance` with `CurrentAreaName`/`CurrentAreaId`/`IsTown`/`AreaTags`/`ValidEntities`/`ServerData`/`PlayerInventories`/`GetInventory`, `WorldData`).
-See `plugins/GameHelper2Demo` for a minimal template.
+See `plugins/GameHelper2Demo` for a minimal template. It and `plugins/ExileCore2Demo` draw nothing.
 
 ## RePoE PoE2 static data
 Run `scripts/update-repoe.ps1` to download `world_areas.json`, `base_items.json`, and `buffs.json` (plus optional `mods.json` and `stats.json`) from `https://repoe-fork.github.io/poe2/` into `data/repoe/`.
@@ -115,9 +136,10 @@ The Host loads whichever files exist at startup via `RePoEData` (loading makes n
 - `Mods` and `ObjectMagicProperties` decode all 5 mod arrays (`Implicit`, `Explicit`, `Enchant`, `Hellscape`, `Crucible`) via `Mods.dat`.
 - `Actor.ActiveSkills` and `Actor.Cooldowns` read skill/granted-effect metadata and cooldown buckets (cached with a 4 ms TTL alongside `Buffs.StatusEffects`, `Stats.AllStats`, and `AllMods`).
 - `GameController` exposes safe tick-thread events: `AreaChanged`, `EntityAdded`, `EntityRemoved`, `PlayerLevelUp`, and `PlayerDied`. Switching to another character does not count as a level-up or death.
+- A plugin that fails while loading is closed again (`Shutdown`), and the other plugins in its DLL still load.
 - `PluginLoader` supports optional `IPluginMetadata` (`PluginApiKind`, `PluginCapabilities`), automatic disable after 10 consecutive faults in `Tick` or in `Render`, counted separately (`IsDisabled`, `ResetFaults`, `ResetAllFaults`), runtime diagnostics (`GetDiagnostics` with `LastTickMs`/`MaxTickMs`/`LastRenderMs`/`MaxRenderMs`/`TotalFaults`/`LastError`, plus `ResetTimings`), and collectible in-memory hot-reload (`LoadFromCollectible`, `ReloadCollectible`) with shared-batch sibling assembly resolution for compat plugins.
 - `OverlayMenu` includes a sidebar plugin filter (when 4+ plugins are loaded) and a **Diagnostics** tab with live FPS, offset/game status, **Reload offsets**, **Reload plugins**, **Auto-reload** (debounced `plugins/` DLL watcher), **Reset timings**, per-plugin fault/timing table with **Reset** / **Reset all faults**, and a filterable **Recent Logs** viewer with **Copy logs** and **Clear logs**.
-- `BaseSettingsPlugin<TSettings>` exposes `Storage` (`PluginStorage`) and `Notifier` (`PluginNotifier`) from `OnLoad` onward. Built-in plugins: `XpBar` includes rolling XP/hour, time-to-level, session XP, and a reset button; `BuffList` supports opt-in low-time flask and wildcard-matched buff alerts (`alerts` in `data/BuffList.json`); `LootHighlighter` highlights ground drops by rarity/currency with opt-in drop alerts; `MinionTracker` shows active deployed entities grouped by skill name with optional drop alerts; `MonsterOverlay` highlights rare/unique monsters with optional proximity alerts; `GrantedSkillsOverlay` lists the skills your equipped items grant, with levels.
+- `BaseSettingsPlugin<TSettings>` exposes `Storage` (`PluginStorage`) and `Notifier` (`PluginNotifier`) from `OnLoad` onward. Built-in plugins: `XpBar` includes rolling XP/hour, time-to-level, session XP, and a reset button; `BuffList` supports opt-in low-time flask and wildcard-matched buff alerts (`alerts` in `data/BuffList.json`); `LootHighlighter` highlights ground drops by rarity/currency with opt-in drop alerts; `MinionTracker` shows active deployed entities grouped by skill name with optional drop alerts; `MonsterOverlay` highlights rare/unique monsters with optional proximity alerts and monster counts; `SamplePlugin` (Status panel) shows character level, vitals, area name, level and hash, and entity counts; `GrantedSkillsOverlay` lists the skills your equipped items grant, with levels.
 - Effect types (`BuffKind`): 1 buff, 2 debuff, 4 flask, 5 hex, 13 herald, 14 mark, 17 charm, 18 no RePoE category. `IsDebuff` covers debuffs, hexes and marks. `BuffList` announces a type that is not listed, and its **Hide internal effects** setting hides effects marked invisible (flasks excepted).
 - Stateful / interactive plugin services (`PluginServices.cs`) are wired into `PluginContext` per plugin by `PluginLoader.CreatePluginContext`:
   - `Storage` (`PluginStorage`) — sandboxed local storage under `data/plugin-storage/<plugin>/` with atomic writes, JSON helpers, and path-traversal guards.
@@ -131,10 +153,11 @@ The program closes when the game closes or crashes. Turn **Close when the game c
 If the graphics driver resets, the ImGui overlay creates a new device and carries on. This does not apply to `--gdi`.
 
 A settings file that cannot be opened (locked by another program) is left untouched; defaults are used until it can be read again.
+A save that finds the file held is tried a few times, and an interrupted save is recovered from its `.tmp` or `.bak` copy.
 
 ## Writing memory
 `Memory.Write<T>(resolve, value, expect)` and `Memory.WriteBytes(resolve, bytes)` are available through `PluginContext.Memory`
-and `GameController.Memory` (also in the ExileCore2 layer). The framework itself never writes.
+and `GameController.Memory` (also in the ExileCore2 layer). The framework itself never writes. Every write counts towards the input limit (see "Input Limiter").
 
 `resolve` follows the pointers to the address and is run twice right before writing, so do the lookup inside it:
 
@@ -146,6 +169,35 @@ and `GameController.Memory` (also in the ExileCore2 layer). The framework itself
 The write is refused unless both lookups agree, the whole range is committed and writable, and `expect` (optional)
 accepts the current value. The `WriteResult` says which check failed. No check can guarantee the game will not crash.
 Changes are to the client's copy only, so values the server owns are not changed on the server.
+
+## Auto flask
+`plugins/AutoFlask` ("Auto flask", off until enabled) presses the life or mana flask key when that pool, not counting
+reserved, drops below the set percentage. It waits while the flask's effect is running or charges are short. With "Queue recovery" on, it uses the flask again
+after the least time between uses, as long as the recovery still waiting plus one more use fits in the pool. Amount and
+duration are worked out from RePoE data, the flask's mods and the character's stats (not item quality); the status line
+shows them (the flask's own value, and with the character's bonuses if that differs). It pauses
+in towns, hideouts, when dead and (optionally) while chat is open. The status line says why nothing is happening.
+Set the keys to match the game (default 1 and 2). It needs the Input Limiter plugin.
+
+## Input Limiter
+
+No plugin key press, click or memory write happens unless the game is the focused window.
+
+Every interaction with the game goes through one sender in Core (`InputControl`): plugin key presses and clicks,
+plugin memory writes, and, for counting, your own key presses, mouse clicks and wheel notches (also from
+auto-clickers). The **Input Limiter** plugin sets the limit:
+
+- **Actions per second** (default 10) covers everything within any one second.
+- Your input goes first. Plugins get what is left, and never the part **kept free for you** (default 2). Your input is
+  only held back during a temporary limit.
+- A "too many actions" kick is read from the game's `logs/Client.txt` (English client). The busiest second of the five
+  before it decides who caused it. If plugins made at least half, the actions per second drop by one. Otherwise your
+  input is limited for a while (default 5 a second for 45 s; 30 to 60 s). A warning shows the counts, and the menu can
+  undo the change. If nothing was counted, you are only warned.
+- Esc, Tab, Shift, Ctrl, Alt and the Windows keys are never held back.
+- Windows can silently remove an input hook that answered too slowly, so the hooks are reinstalled every 2 seconds.
+- With the plugin off or not loaded, your input passes untouched and plugin actions and memory writes are refused
+  (`WriteResult.Limited`).
 
 ## Offline Tests
 Run the zero-dependency verification suite (`tests/Poe2Overlay.Tests`) to check the `Marshal.OffsetOf` struct assertions, `RePoEData` loading and O(1) name lookups, `OffsetStore` / `SettingsStore` round-trips (including `.bak` recovery and `.corrupt` fallback), `LogBuffer`, `PluginStorage` concurrency, `PluginLoader` fault isolation/diagnostics/capabilities, and collectible sibling assembly resolution:
@@ -209,7 +261,8 @@ of the ones skipped. The cause is an estimate. Server lag is not measured, but a
     ebuffs [hexaddr]      buffs of the hovered entity (or one by address)
     stats [max]           player stat key/value pairs
     skills [raw|dump <name>] local player Actor.ActiveSkills and cooldown buckets (raw: record ids; dump: one skill's bytes)
-    mods [hexaddr]        BaseItemType, granted skills and decoded mods on hovered entity (or by address)
+    glory [hexid]         test read of each skill's current Glory (unverified layout, see docs/glory-notes.md)
+mods [hexaddr]        BaseItemType, granted skills and decoded mods on hovered entity (or by address)
     baseprobe <hexaddr>   locate an item's BaseItemTypes row (used to check the offset after a patch)
     plugins [reload|resetall|reset <name>] list loaded plugins, metadata, timings, and fault/disabled state (reload, reset all, or re-enable one)
     reloadoffsets         reload config/offsets.json at runtime without restarting

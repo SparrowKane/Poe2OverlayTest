@@ -58,7 +58,19 @@ public static class SettingsStore
         lock (FileGate)
         {
             lock (QueueGate) Blocked.Remove(path);
-            if (!File.Exists(path)) return new T();
+            if (!File.Exists(path))
+            {
+                // A replace that failed part way can leave no file under its own name, only the new and previous copies.
+                // Without the .tmp file the settings were deleted on purpose, so the backup is not brought back.
+                if (File.Exists(path + ".tmp"))
+                    foreach (var copy in new[] { path + ".tmp", path + ".bak" })
+                    {
+                        if (!File.Exists(copy) || !TryRead(copy, path, out T recovered, log)) continue;
+                        log?.Invoke($"[settings] recovered {Path.GetFileName(path)} from {Path.GetFileName(copy)} after an interrupted save.");
+                        return recovered;
+                    }
+                return new T();
+            }
             if (!CanOpen(path, out var problem))
             {
                 lock (QueueGate) Blocked.Add(path);
@@ -175,12 +187,22 @@ public static class SettingsStore
                 Queue.Remove(item.Path);
                 _writing = item;
             }
-            try { Write(item); }
+            try { WriteWithRetry(item); }
             catch (Exception ex) { ReportFailure(item.Path, ex, item.Log); }
             finally
             {
                 lock (QueueGate) { _writing = null; Monitor.PulseAll(QueueGate); }
             }
+        }
+    }
+
+    // Another program can hold the file for a moment. Without a retry, the last save before exit would be lost.
+    private static void WriteWithRetry(Pending item)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { Write(item); return; }
+            catch (Exception ex) when (attempt < 5 && ex is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
     }
 

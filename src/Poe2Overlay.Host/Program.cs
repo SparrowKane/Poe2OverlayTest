@@ -40,6 +40,9 @@ var gamePatched = false;
 CheckGameBuild();
 
 var memory = new MemoryReader(game);
+var gameFolder = Path.GetDirectoryName(game.MainModule.FileName);
+Poe2Overlay.Core.Interaction.InputControl.Shared.SetGame(game.Process.Id, gameFolder);
+memory.SetWriteGate(Poe2Overlay.Core.Interaction.InputControl.Shared.TryPluginAction);
 var signatures = new SignatureScanner(game);
 
 GameReader reader;
@@ -97,6 +100,9 @@ if (spikes is not null)
         phase == "Render" ? "the plugin's drawing code" : "the plugin's update code, including game reads it makes");
     controller.TerrainRead = ms =>
         spikes.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"terrain: read in {ms:0} ms (in the background)"));
+    reader.SlowLock = detail => spikes.Note($"lock: {detail}");
+    game!.SlowRead = (ms, bytes) => spikes.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"memory: one read of {bytes} bytes took {ms:0} ms (thread {Environment.CurrentManagedThreadId})"));
     controller.BackgroundGearRead = (read, compare) =>
     {
         if (read + compare >= SpikeLog.TickLimitMs)
@@ -228,6 +234,7 @@ void RunCommands()
                 case "ebuffs": EntityBuffsCommand(parts); break;
                 case "stats": StatsCommand(parts); break;
                 case "skills": SkillsCommand(parts); break;
+                case "glory": GloryCommand(parts); break;
                 case "mods": ModsCommand(parts); break;
                 case "baseprobe": BaseProbeCommand(parts); break;
                 case "plugins": PluginsCommand(parts); break;
@@ -251,7 +258,7 @@ void RunCommands()
 }
 
 void PrintHelp() => Console.WriteLine(
-    "Commands:  verify | state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | mods [hexaddr] | baseprobe <hexaddr> | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
+    "Commands:  verify | state | player | buffs | ebuffs [hexaddr] | stats [max] | skills | glory [hexid] | mods [hexaddr] | baseprobe <hexaddr> | plugins [reload|resetall|reset <name>] | reloadoffsets\n" +
     "           repoe [area|item|buff <id>] | serverdata | inventory [id] | inspect <worlditems|shrines|portals|actor|monoliths|doors> | uihover [sec]\n" +
     "           updates [seen] | entities [max] | heapscan | unique [hexaddr] | read <hexaddr> <int|uint|long|float|ptr|str16|str8> | base | stamp [version]\n" +
     "           snap <component|all|0xaddr> [bytes] | diff [up]    (find which field changes in game, for example experience)");
@@ -457,6 +464,87 @@ void SkillsCommand(string[] parts)
         Console.WriteLine($"  {skills.FirstOrDefault(s => s.IdAndEquipmentInfo == c.IdAndEquipmentInfo)?.DisplayedName ?? "?",-32} datId=0x{(uint)c.ActiveSkillsDatId:X8}  active={c.ActiveCooldownCount}/{c.MaxUses}  total={c.TotalCooldownTimeMs}ms  cannotUse={c.CannotBeUsed}");
 }
 
+// Read-only test of the unverified Glory layout in docs/glory-notes.md. The numbers stay here, not in offsets.json,
+// until they are confirmed in game.
+void GloryCommand(string[] parts)
+{
+    const int ListAt = 0x58, EntrySize = 16, MapAt = 0x168, KeyAt = 0x20, ValueAt = 0x3C, MaxEntries = 256, MaxNodes = 1024;
+
+    var componentId = 0xB6A6;
+    if (parts.Length > 1)
+    {
+        var text = parts[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? parts[1][2..] : parts[1];
+        if (!ushort.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var given))
+        {
+            Console.WriteLine("Usage: glory [hexid]   (component id, default B6A6)");
+            return;
+        }
+        componentId = given;
+    }
+
+    var address = controller.Player?.Address ?? reader.ReadLocalPlayer();
+    if (address == 0) { Console.WriteLine($"Local player unavailable: {reader.Status}"); return; }
+
+    var first = memory!.ReadPointer(address + ListAt);
+    var last = memory.ReadPointer(address + ListAt + 8);
+    var length = (long)last - (long)first;
+    if (first == 0 || length <= 0 || length % EntrySize != 0 || length / EntrySize > MaxEntries)
+    {
+        Console.WriteLine($"No list at player 0x{address:X} +0x{ListAt:X} (begin 0x{first:X}, end 0x{last:X}).");
+        return;
+    }
+
+    nint component = 0;
+    var ids = new List<string>();
+    for (var i = 0; i < length / EntrySize; i++)
+    {
+        var entry = first + i * EntrySize;
+        var id = memory.Read<ushort>(entry);
+        ids.Add($"{id:X4}");
+        if (id == componentId) component = memory.ReadPointer(entry + 8);
+    }
+    if (component == 0)
+    {
+        Console.WriteLine($"Id {componentId:X4} is not in the list. Ids found ({ids.Count}): {string.Join(" ", ids)}");
+        return;
+    }
+
+    var head = memory.ReadPointer(component + MapAt);
+    var size = memory.Read<long>(component + MapAt + 8);
+    Console.WriteLine($"Component {componentId:X4} at 0x{component:X}, map size {size}");
+    if (head == 0 || size < 0 || size > MaxNodes) { Console.WriteLine($"That does not look like a map at +0x{MapAt:X}."); return; }
+
+    var left = offsets.Offset("StdMap", "NodeLeft");
+    var parent = offsets.Offset("StdMap", "NodeParent");
+    var right = offsets.Offset("StdMap", "NodeRight");
+    var isNil = offsets.Offset("StdMap", "NodeIsNil");
+
+    // The game rebuilds the map, so it is walked from the head on every run.
+    var found = new List<(uint Key, uint Value)>();
+    var seen = new HashSet<nint>();
+    var pending = new Stack<nint>();
+    pending.Push(memory.ReadPointer(head + parent));
+    while (pending.Count > 0 && seen.Count < MaxNodes)
+    {
+        var node = pending.Pop();
+        if (node == 0 || node == head || !seen.Add(node) || memory.Read<byte>(node + isNil) != 0) continue;
+        found.Add((memory.Read<uint>(node + KeyAt), memory.Read<uint>(node + ValueAt)));
+        pending.Push(memory.ReadPointer(node + left));
+        pending.Push(memory.ReadPointer(node + right));
+    }
+    if (found.Count != size) Console.WriteLine($"Warning: walked {found.Count} nodes, the map says {size}.");
+
+    var snapshot = controller.Player;
+    var skills = snapshot?.GetComponent<Poe2Overlay.Core.Entities.Components.Actor>()?.ActiveSkills;
+    if (skills is null) Console.WriteLine("Skill names unavailable.");
+    foreach (var (key, value) in found.OrderBy(n => n.Key))
+    {
+        var skill = skills?.FirstOrDefault(s => s.IdAndEquipmentInfo == key);
+        var name = skill is null ? "?" : skill.DisplayedName.Length > 0 ? skill.DisplayedName : skill.InternalName;
+        Console.WriteLine($"  0x{key:X8}  {name,-32} glory {value / 100.0,8:0.##}   raw {value}");
+    }
+}
+
 void ProbeSkillsRaw(Poe2Overlay.Core.Entities.Components.Actor actor)
 {
     var skillsOff = (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameOffsets.Objects.Components.ActorOffset>(nameof(GameOffsets.Objects.Components.ActorOffset.ActiveSkillsPtr));
@@ -630,6 +718,14 @@ void VerifyCommand()
         return info is null
             ? (false, reader.Status)
             : (info.Level is >= 1 and <= 100 && info.LifeMax > 0, $"level {info.Level}, life {info.LifeCurrent}/{info.LifeMax}");
+    });
+
+    Check("Area level", () =>
+    {
+        var area = reader!.ReadAreaSummary();
+        return area is null
+            ? (false, reader.Status)
+            : (area.Level is >= 1 and <= 100, $"level {area.Level}");
     });
 
     var data = ServerDataReader.Read(memory!, reader!);

@@ -95,6 +95,7 @@ public sealed class GameReader
     private readonly HashSet<string> _buffIssues = new(); // buff problems currently being reported (guarded by _lock)
 
     private readonly object _lock = new();
+    private readonly object _staticsLock = new(); // signature scans are slow, so they do not hold up the reader's lock
     private readonly Dictionary<nint, Dictionary<string, int>> _componentIndexCache = new();
     private readonly HashSet<string> _failedSignatures = new();
     private nint _gameStatesStatic, _areaChangeStatic;
@@ -113,13 +114,13 @@ public sealed class GameReader
     /// </summary>
     public void ReloadOffsets()
     {
-        lock (_lock)
+        using (Lock("offset reload"))
         {
             LoadOffsets();
             _gameStatesStatic = 0;
             _areaChangeStatic = 0;
-            _statics.Clear();
-            _failedSignatures.Clear();
+            lock (_staticsLock) _statics.Clear();
+            lock (_failedSignatures) _failedSignatures.Clear();
             _componentIndexCache.Clear();
             _buffDefCache.Clear();
             _buffIssues.Clear();
@@ -186,6 +187,51 @@ public sealed class GameReader
         _defType = off.Offset("BuffDefinition", "BuffType");
     }
 
+    // ---- lock timing -----------------------------------------------------------------------------------------
+
+    private const double SlowLockMs = 20;
+    private string _lockHolder = "nothing"; // for the report only: what last took the lock and has not left it
+
+    /// <summary>Told about a wait for the reader's lock, or a hold of it, that took 20 ms or more.</summary>
+    public Action<string>? SlowLock { get; set; }
+
+    private LockScope Lock(string who) => new(this, who);
+
+    private readonly struct LockScope : IDisposable
+    {
+        private readonly GameReader _reader;
+        private readonly string _who, _behind, _previous;
+        private readonly double _waited;
+        private readonly long _entered;
+
+        public LockScope(GameReader reader, string who)
+        {
+            _reader = reader;
+            _who = who;
+            _behind = Volatile.Read(ref reader._lockHolder);
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            Monitor.Enter(reader._lock);
+            _entered = System.Diagnostics.Stopwatch.GetTimestamp();
+            _waited = System.Diagnostics.Stopwatch.GetElapsedTime(start, _entered).TotalMilliseconds;
+            _previous = reader._lockHolder; // not "nothing" when this thread already holds the lock
+            Volatile.Write(ref reader._lockHolder, who);
+        }
+
+        public void Dispose()
+        {
+            var held = System.Diagnostics.Stopwatch.GetElapsedTime(_entered).TotalMilliseconds;
+            Volatile.Write(ref _reader._lockHolder, _previous);
+            Monitor.Exit(_reader._lock);
+            // Reported after leaving, so that writing the report does not lengthen the hold.
+            if (_waited >= SlowLockMs)
+                _reader.SlowLock?.Invoke(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{_who} waited {_waited:0} ms, behind {_behind}"));
+            if (held >= SlowLockMs)
+                _reader.SlowLock?.Invoke(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{_who} held it for {held:0} ms"));
+        }
+    }
+
     /// <summary>Human-readable reason for the most recent failure (or "ok").</summary>
     public string Status { get; private set; } = "starting";
 
@@ -197,7 +243,7 @@ public sealed class GameReader
     /// <summary>Finds the static addresses via signatures. Retries every few seconds until it succeeds.</summary>
     public bool EnsureResolved()
     {
-        lock (_lock)
+        using (Lock("signature resolve"))
         {
             if (_gameStatesStatic != 0) return true;
             if (DateTime.UtcNow < _nextResolve) return false;
@@ -215,7 +261,7 @@ public sealed class GameReader
     /// <summary>Address found by a named signature (0 if not found); scanned once.</summary>
     public nint StaticAddress(string name)
     {
-        lock (_lock)
+        lock (_staticsLock)
         {
             if (!_statics.TryGetValue(name, out var address)) _statics[name] = address = ResolveSignature(name);
             return address;
@@ -257,7 +303,9 @@ public sealed class GameReader
 
     private void LogOnce(string key, string message)
     {
-        if (_failedSignatures.Add(key)) _log(message);
+        bool first;
+        lock (_failedSignatures) first = _failedSignatures.Add(key);
+        if (first) _log(message);
     }
 
     /// <summary>Counter that increases on every area change. Used to drop caches that depend on the area.</summary>
@@ -268,7 +316,7 @@ public sealed class GameReader
         var counter = AreaChangeCount;
         if (counter == _lastAreaChange) return;
         _lastAreaChange = counter;
-        lock (_lock) { _componentIndexCache.Clear(); _buffDefCache.Clear(); }
+        using (Lock("area cache clear")) { _componentIndexCache.Clear(); _buffDefCache.Clear(); }
     }
 
     // ---- state -> area -> player -----------------------------------------------------------------------------
@@ -406,7 +454,7 @@ public sealed class GameReader
 
     private Dictionary<string, int>? GetComponentIndex(nint lookup)
     {
-        lock (_lock)
+        using (Lock("component index"))
         {
             if (_componentIndexCache.TryGetValue(lookup, out var cached)) return cached;
             if (_componentIndexCache.Count > 512) _componentIndexCache.Clear();
@@ -572,7 +620,7 @@ public sealed class GameReader
     private void SetBuffIssue(string key, string? message)
     {
         bool report;
-        lock (_lock)
+        using (Lock("buff issue report"))
         {
             if (message is null) { _buffIssues.Remove(key); return; }
             report = _buffIssues.Add(key);
@@ -582,7 +630,7 @@ public sealed class GameReader
 
     private (string Name, byte Type) GetBuffDefinition(nint definition)
     {
-        lock (_lock)
+        using (Lock("buff definition"))
         {
             if (_buffDefCache.TryGetValue(definition, out var cached)) return cached;
             if (_buffDefCache.Count > 1024) _buffDefCache.Clear();

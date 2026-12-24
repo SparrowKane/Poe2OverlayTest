@@ -25,6 +25,10 @@ public sealed class MonsterOverlaySettings : ISettings
     public ToggleNode AlertRare { get; set; } = new(false);
     [Menu("Alert sound", "Play a beep via PluginNotifier when a monster alert triggers")]
     public ToggleNode AlertSound { get; set; } = new(true);
+    [Menu("Show monster counts", "Living monsters loaded in the area, with how many are magic, rare and unique")]
+    public ToggleNode ShowCounts { get; set; } = new(false);
+    [Menu("Counts X")] public RangeNode<int> CountsX { get; set; } = new(560, 0, 3840);
+    [Menu("Counts Y")] public RangeNode<int> CountsY { get; set; } = new(20, 0, 2160);
 }
 
 /// <summary>
@@ -38,10 +42,12 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
     // Filled on the tick thread, drawn on the UI thread.
     private readonly ConcurrentDictionary<Entity, byte> _monsters = new();
     private readonly HashSet<uint> _alertedIds = new();
+    private volatile string _counts = "";
+    private long _nextCount;
 
     public override void EntityAdded(Entity entity)
     {
-        if (entity.Kind == EntityKind.Monster) _monsters[entity] = 0;
+        if (entity.Kind == EntityKind.Monster && !entity.IsKnownFriendly) _monsters[entity] = 0;
     }
 
     public override void EntityRemoved(Entity entity) => _monsters.TryRemove(entity, out _);
@@ -49,10 +55,35 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
     {
         _monsters.Clear();
         _alertedIds.Clear();
+        _counts = "";
+        _nextCount = 0;
+    }
+
+    private void UpdateCounts()
+    {
+        if (!Settings.ShowCounts.Value) { _counts = ""; return; }
+        var now = Environment.TickCount64;
+        if (now < _nextCount) return;
+        _nextCount = now + 250;
+
+        int total = 0, magic = 0, rare = 0, unique = 0;
+        foreach (var monster in _monsters.Keys)
+        {
+            if (!monster.IsValid || !monster.IsAlive) continue;
+            total++;
+            switch (monster.Rarity)
+            {
+                case Rarity.Magic: magic++; break;
+                case Rarity.Rare: rare++; break;
+                case Rarity.Unique: unique++; break;
+            }
+        }
+        _counts = $"Monsters {total}  |  Magic {magic}  |  Rare {rare}  |  Unique {unique}";
     }
 
     public override void Tick()
     {
+        UpdateCounts();
         if (!Settings.AlertUnique.Value && !Settings.AlertRare.Value) return;
         var player = GameController.Player;
         if (player is null) return;
@@ -78,6 +109,14 @@ public sealed class MonsterOverlayPlugin : BaseSettingsPlugin<MonsterOverlaySett
 
     public override void Render()
     {
+        var counts = _counts;
+        if (Settings.ShowCounts.Value && counts.Length > 0)
+        {
+            var at = new Vector2(Settings.CountsX.Value, Settings.CountsY.Value);
+            using var hud = Graphics.Hud(at);
+            Graphics.DrawText(counts, at, Color.White);
+        }
+
         var player = GameController.Player;
         if (player is null) return;
         var screen = GameController.ScreenSize;

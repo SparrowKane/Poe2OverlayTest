@@ -5,7 +5,7 @@ namespace Poe2Overlay.Core.Api;
 /// <summary>
 /// Read-only keyboard/mouse-button state (GetAsyncKeyState). The Host calls <see cref="BeginFrame"/> once per
 /// rendered frame, so <see cref="IsKeyPressed"/> reports a key going down exactly once per press no matter how many
-/// plugins ask. Nothing here sends input to the game.
+/// plugins ask. Input is sent only by <c>InputControl</c>.
 /// </summary>
 public static class Input
 {
